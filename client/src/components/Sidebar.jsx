@@ -34,9 +34,9 @@ export default function Sidebar() {
   async function handleLogout() {
     try {
       await logout();
-      navigate('/login');
+      navigate('/');
     } catch {
-      navigate('/login');
+      navigate('/');
     }
   }
 
