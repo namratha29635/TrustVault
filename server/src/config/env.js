@@ -35,5 +35,6 @@ export function getEnv() {
     mongodbUri,
     sessionSecret: sessionSecret || 'test-only-session-secret-not-for-prod',
     maxFileSizeBytes: (Number.isNaN(maxFileSizeMb) ? 10 : maxFileSizeMb) * 1024 * 1024,
+    adminSignupCode: process.env.ADMIN_SIGNUP_CODE || '',
   };
 }

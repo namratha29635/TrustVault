@@ -52,26 +52,44 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     ]);
   });
 
-  it('prevents privilege escalation on signup, requires explicit sign-in, and enforces server-side session auth', async () => {
+  it('blocks uninvited admin signup, supports explicit role signup & login check, and enforces session auth', async () => {
     const agent = request.agent(app);
-    const reg = await agent.post('/api/auth/register').send({
+
+    // Passing role: 'admin' without server-side ADMIN_SIGNUP_CODE must be refused
+    const adminAttempt = await agent.post('/api/auth/register').send({
       name: 'Mallory',
       email: 'mallory@example.com',
       password: 'Password123!',
       role: 'admin',
     });
+    assert.equal(adminAttempt.status, 403);
 
+    // Normal user signup succeeds with role 'user' and does NOT auto-create a session
+    const reg = await agent.post('/api/auth/register').send({
+      name: 'Mallory',
+      email: 'mallory@example.com',
+      password: 'Password123!',
+      role: 'user',
+    });
     assert.equal(reg.status, 201);
     assert.equal(reg.body.user.role, 'user');
 
-    // Signup must NOT auto-create a session
     const beforeLogin = await agent.get('/api/auth/me');
     assert.equal(beforeLogin.status, 401);
 
-    // Explicit sign-in creates session
+    // Login with mismatched expectedRole is refused
+    const wrongRoleLogin = await agent.post('/api/auth/login').send({
+      email: 'mallory@example.com',
+      password: 'Password123!',
+      expectedRole: 'admin',
+    });
+    assert.equal(wrongRoleLogin.status, 403);
+
+    // Explicit sign-in with matching role creates session
     const login = await agent.post('/api/auth/login').send({
       email: 'mallory@example.com',
       password: 'Password123!',
+      expectedRole: 'user',
     });
     assert.equal(login.status, 200);
 

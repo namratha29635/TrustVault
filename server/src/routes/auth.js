@@ -1,13 +1,17 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
+import { getEnv } from '../config/env.js';
 
 const router = express.Router();
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SELF_SIGNUP_ROLES = new Set(['user', 'editor', 'viewer']);
+const ALL_ROLES = new Set(['user', 'editor', 'viewer', 'admin']);
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -36,11 +40,22 @@ function saveSession(req) {
   });
 }
 
+function safeEqualStrings(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 router.post('/register', authLimiter, async (req, res, next) => {
   try {
     const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const requestedRole = typeof req.body?.role === 'string' ? req.body.role.trim().toLowerCase() : 'user';
+    const adminInviteCode =
+      typeof req.body?.adminInviteCode === 'string' ? req.body.adminInviteCode.trim() : '';
 
     if (rawName.length < 2 || rawName.length > 80) {
       return res.status(400).json({ error: 'Name must be between 2 and 80 characters.' });
@@ -51,6 +66,22 @@ router.post('/register', authLimiter, async (req, res, next) => {
     if (password.length < 8 || password.length > 128) {
       return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
     }
+    if (!ALL_ROLES.has(requestedRole)) {
+      return res.status(400).json({ error: 'Role must be user, editor, viewer, or admin.' });
+    }
+
+    let assignedRole = 'user';
+    if (requestedRole === 'admin') {
+      const { adminSignupCode } = getEnv();
+      if (!adminSignupCode || !safeEqualStrings(adminInviteCode, adminSignupCode)) {
+        return res.status(403).json({
+          error: 'A valid Admin Invite Code is required to create an admin account.',
+        });
+      }
+      assignedRole = 'admin';
+    } else if (SELF_SIGNUP_ROLES.has(requestedRole)) {
+      assignedRole = requestedRole;
+    }
 
     const existing = await User.findOne({ email: rawEmail });
     if (existing) {
@@ -59,23 +90,23 @@ router.post('/register', authLimiter, async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Role is hardcoded to 'user' to prevent privilege-escalation via mass assignment
     const user = await User.create({
       name: rawName,
       email: rawEmail,
       passwordHash,
-      role: 'user',
+      role: assignedRole,
     });
 
     await recordAudit({
       actorId: user._id,
       actorEmail: user.email,
       action: 'REGISTER',
+      details: `Registered with role: ${assignedRole}`,
       ipAddress: getClientIp(req),
     });
 
     return res.status(201).json({
-      message: 'Account created successfully! Please sign in to continue.',
+      message: `Account created successfully as ${assignedRole.toUpperCase()}! Please sign in to continue.`,
       user: {
         id: user._id,
         name: user.name,
@@ -92,6 +123,8 @@ router.post('/login', authLimiter, async (req, res, next) => {
   try {
     const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const expectedRole =
+      typeof req.body?.expectedRole === 'string' ? req.body.expectedRole.trim().toLowerCase() : '';
 
     if (!rawEmail || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
@@ -105,6 +138,14 @@ router.post('/login', authLimiter, async (req, res, next) => {
     const passwordValid = await bcrypt.compare(password, user.passwordHash);
     if (!passwordValid) {
       return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    if (expectedRole && expectedRole !== 'all') {
+      if (!ALL_ROLES.has(expectedRole) || user.role !== expectedRole) {
+        return res.status(403).json({
+          error: `Role mismatch: your account role is '${user.role}', not '${expectedRole}'.`,
+        });
+      }
     }
 
     await regenerateSession(req);

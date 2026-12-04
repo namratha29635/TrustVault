@@ -10,6 +10,7 @@ export default function LoginPage() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [expectedRole, setExpectedRole] = useState('all');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,7 +19,7 @@ export default function LoginPage() {
     setError('');
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, expectedRole);
       navigate(nextPath, { replace: true });
     } catch (err) {
       setError(err.message || 'Login failed.');
@@ -40,6 +41,24 @@ export default function LoginPage() {
         {error && <div className="alert alert-error">{error}</div>}
 
         <form onSubmit={handleSubmit}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="login-role">
+              Sign in as (Role)
+            </label>
+            <select
+              id="login-role"
+              className="select"
+              value={expectedRole}
+              onChange={(e) => setExpectedRole(e.target.value)}
+            >
+              <option value="all">Auto-detect account role</option>
+              <option value="user">User</option>
+              <option value="editor">Editor</option>
+              <option value="viewer">Viewer</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+
           <div className="form-group">
             <label className="form-label" htmlFor="login-email">
               Email

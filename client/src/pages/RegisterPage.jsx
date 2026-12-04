@@ -2,6 +2,33 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
+const ROLE_OPTIONS = [
+  {
+    id: 'user',
+    label: 'User',
+    badgeClass: 'badge-success',
+    description: 'Upload private docs, share, revoke, and view your audit trail.',
+  },
+  {
+    id: 'editor',
+    label: 'Editor',
+    badgeClass: 'badge-info',
+    description: 'Everything User can do, plus rename/edit metadata on owned docs.',
+  },
+  {
+    id: 'viewer',
+    label: 'Viewer',
+    badgeClass: 'badge-danger',
+    description: 'Read-only collaborator. Open & download shared files; cannot upload.',
+  },
+  {
+    id: 'admin',
+    label: 'Admin',
+    badgeClass: 'badge-warn',
+    description: 'Governance, role assignment & system audit log (requires invite code).',
+  },
+];
+
 export default function RegisterPage() {
   const { register, clearFlash } = useAuth();
   const navigate = useNavigate();
@@ -9,6 +36,8 @@ export default function RegisterPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState('user');
+  const [adminInviteCode, setAdminInviteCode] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,7 +47,7 @@ export default function RegisterPage() {
     clearFlash();
     setSubmitting(true);
     try {
-      await register(name, email, password);
+      await register(name, email, password, role, adminInviteCode);
       navigate('/login', { replace: true });
     } catch (err) {
       setError(err.message || 'Registration failed.');
@@ -34,12 +63,56 @@ export default function RegisterPage() {
           Create TrustVault Account
         </h1>
         <p className="muted" style={{ marginTop: 0, marginBottom: 18 }}>
-          Documents you upload remain strictly private until you share them.
+          Choose your workspace role below. Documents remain strictly private until shared.
         </p>
 
         {error && <div className="alert alert-error">{error}</div>}
 
         <form onSubmit={handleSubmit}>
+          <div className="form-group">
+            <span className="form-label">Select Account Role</span>
+            <div className="role-grid" role="radiogroup" aria-label="Account Role">
+              {ROLE_OPTIONS.map((opt) => {
+                const isSelected = role === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    className={`role-card ${isSelected ? 'selected' : ''}`}
+                    onClick={() => setRole(opt.id)}
+                  >
+                    <div className="role-card-title">
+                      <span>{opt.label}</span>
+                      <span className={`badge ${opt.badgeClass}`}>
+                        {isSelected ? 'Selected' : opt.id.toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="role-card-desc">{opt.description}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {role === 'admin' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="reg-invite">
+                Admin Invite Code
+              </label>
+              <input
+                id="reg-invite"
+                className="input mono"
+                type="password"
+                required
+                placeholder="Enter server Admin Invite Code"
+                value={adminInviteCode}
+                onChange={(e) => setAdminInviteCode(e.target.value)}
+              />
+            </div>
+          )}
+
           <div className="form-group">
             <label className="form-label" htmlFor="reg-name">
               Full Name
@@ -87,7 +160,7 @@ export default function RegisterPage() {
           </div>
 
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
-            {submitting ? 'Creating account…' : 'Sign up'}
+            {submitting ? 'Creating account…' : `Create ${role.toUpperCase()} Account`}
           </button>
         </form>
 

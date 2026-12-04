@@ -31,20 +31,20 @@ export function AuthProvider({ children }) {
     refreshSession();
   }, []);
 
-  async function login(email, password) {
+  async function login(email, password, expectedRole = 'all') {
     const data = await apiRequest('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, expectedRole }),
     });
     setUser(data.user);
     showFlash(data.message || 'Signed in successfully!', 'success');
     return data.user;
   }
 
-  async function register(name, email, password) {
+  async function register(name, email, password, role = 'user', adminInviteCode = '') {
     const data = await apiRequest('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name, email, password, role, adminInviteCode }),
     });
     showFlash(
       data.message || 'Account created successfully! Please sign in to continue.',
