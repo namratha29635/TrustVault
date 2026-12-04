@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
+import { notifyUser } from '../services/notificationService.js';
 import { getEnv } from '../config/env.js';
 
 const router = express.Router();
@@ -103,6 +104,14 @@ router.post('/register', authLimiter, async (req, res, next) => {
       action: 'REGISTER',
       details: `Registered with role: ${assignedRole}`,
       ipAddress: getClientIp(req),
+    });
+
+    await notifyUser({
+      userId: user._id,
+      email: user.email,
+      type: 'WELCOME',
+      title: `Welcome to TrustVault (${assignedRole.toUpperCase()})`,
+      message: `Hello ${user.name}, your TrustVault account has been registered with the "${assignedRole}" role. Please sign in to access your vault.`,
     });
 
     return res.status(201).json({

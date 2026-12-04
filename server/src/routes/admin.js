@@ -6,6 +6,7 @@ import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
 import { verifyAuditChain, recordAudit } from '../services/auditService.js';
+import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
 const ALLOWED_ROLES = new Set(['user', 'viewer', 'editor', 'admin']);
@@ -106,6 +107,14 @@ router.patch('/users/:userId/role', async (req, res, next) => {
       targetUser,
       details: `Role changed from ${previousRole} to ${role}`,
       ipAddress: getClientIp(req),
+    });
+
+    await notifyUser({
+      userId: targetUser._id,
+      email: targetUser.email,
+      type: 'ROLE_CHANGED',
+      title: `Account role updated to ${role.toUpperCase()}`,
+      message: `An administrator (${req.user.email}) updated your workspace role from "${previousRole}" to "${role}".`,
     });
 
     return res.status(200).json({

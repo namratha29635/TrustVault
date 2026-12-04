@@ -1,0 +1,123 @@
+import nodemailer from 'nodemailer';
+import { Notification } from '../models/Notification.js';
+
+// Map<userIdString, Set<ExpressResponse>> for real-time per-user SSE push
+const sseClients = new Map();
+let customTransporterForTest = null;
+
+export function setMailTransporterForTest(transporter) {
+  customTransporterForTest = transporter;
+}
+
+export function registerSseClient(userId, res) {
+  const key = String(userId);
+  if (!sseClients.has(key)) {
+    sseClients.set(key, new Set());
+  }
+  sseClients.get(key).add(res);
+}
+
+export function unregisterSseClient(userId, res) {
+  const key = String(userId);
+  const set = sseClients.get(key);
+  if (!set) return;
+  set.delete(res);
+  if (set.size === 0) {
+    sseClients.delete(key);
+  }
+}
+
+function pushSseEvent(userId, payload) {
+  const set = sseClients.get(String(userId));
+  if (!set || set.size === 0) return;
+
+  const data = `event: notification\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of set) {
+    try {
+      res.write(data);
+    } catch {
+      // Connection closed; cleanup happens on 'close' listener
+    }
+  }
+}
+
+function buildTransporter() {
+  if (customTransporterForTest) {
+    return customTransporterForTest;
+  }
+
+  const host = process.env.SMTP_HOST?.trim();
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS?.trim();
+  if (!host || !user || !pass || process.env.NODE_ENV === 'test') {
+    return null;
+  }
+
+  const port = Number.parseInt(process.env.SMTP_PORT || '587', 10);
+  const secure = process.env.SMTP_SECURE === 'true';
+
+  return nodemailer.createTransport({
+    host,
+    port: Number.isNaN(port) ? 587 : port,
+    secure,
+    auth: { user, pass },
+  });
+}
+
+async function trySendEmail({ to, subject, text }) {
+  const transporter = buildTransporter();
+  if (!transporter || !to) {
+    return 'skipped';
+  }
+
+  const from = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim() || 'no-reply@trustvault.local';
+  try {
+    await transporter.sendMail({ from, to, subject, text });
+    return 'sent';
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('[TrustVault Mail] Delivery failed:', err.message);
+    }
+    return 'failed';
+  }
+}
+
+export async function notifyUser({
+  userId,
+  email = null,
+  type,
+  title,
+  message,
+  documentUuid = null,
+  sendEmail = true,
+}) {
+  const emailStatus = sendEmail
+    ? await trySendEmail({
+        to: email,
+        subject: `[TrustVault] ${title}`,
+        text: `${title}\n\n${message}\n\n— TrustVault Security`,
+      })
+    : 'skipped';
+
+  const doc = await Notification.create({
+    userId,
+    type,
+    title,
+    message,
+    documentUuid,
+    emailStatus,
+  });
+
+  pushSseEvent(userId, {
+    id: doc._id,
+    type: doc.type,
+    title: doc.title,
+    message: doc.message,
+    documentUuid: doc.documentUuid,
+    read: doc.read,
+    emailStatus: doc.emailStatus,
+    createdAt: doc.createdAt,
+  });
+
+  return doc;
+}

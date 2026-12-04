@@ -6,6 +6,7 @@ import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { AccessRequest } from '../models/AccessRequest.js';
+import { Notification } from '../models/Notification.js';
 
 async function migrate() {
   const env = getEnv();
@@ -18,6 +19,7 @@ async function migrate() {
     DocumentShare.syncIndexes(),
     AuditLog.syncIndexes(),
     AccessRequest.syncIndexes(),
+    Notification.syncIndexes(),
   ]);
   console.log('Indexes synced successfully.');
 

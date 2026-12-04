@@ -13,6 +13,7 @@ import shareRoutes from './routes/shares.js';
 import auditRoutes from './routes/audit.js';
 import adminRoutes from './routes/admin.js';
 import requestRoutes from './routes/requests.js';
+import notificationRoutes from './routes/notifications.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -81,6 +82,7 @@ export function createApp() {
   app.use('/api/audit', auditRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/requests', requestRoutes);
+  app.use('/api/notifications', notificationRoutes);
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

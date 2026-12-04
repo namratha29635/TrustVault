@@ -11,6 +11,7 @@ import DocumentDetailPage from './pages/DocumentDetailPage.jsx';
 import SharedTokenPage from './pages/SharedTokenPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
 import AdminPage from './pages/AdminPage.jsx';
+import NotificationsPage from './pages/NotificationsPage.jsx';
 
 function FlashBanner() {
   const { flash, clearFlash } = useAuth();
@@ -116,6 +117,7 @@ function AppShell() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/shared" element={<SharedWithMePage />} />
           <Route path="/requests" element={<AccessRequestsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/documents/:uuid" element={<DocumentDetailPage />} />
           <Route path="/shared/:token" element={<SharedTokenPage />} />
           <Route path="/audit" element={<AuditPage />} />

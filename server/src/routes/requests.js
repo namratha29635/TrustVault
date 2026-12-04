@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { AccessRequest } from '../models/AccessRequest.js';
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
+import { User } from '../models/User.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import {
   isValidUuid,
@@ -11,6 +12,7 @@ import {
   canManageDocument,
 } from '../services/authzService.js';
 import { recordAudit } from '../services/auditService.js';
+import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
 
@@ -64,6 +66,16 @@ router.post('/', requireAuth, async (req, res, next) => {
         permission: requestedPermission,
         details: reason || null,
         ipAddress: getClientIp(req),
+      });
+
+      const owner = await User.findById(doc.ownerId).select('email').lean();
+      await notifyUser({
+        userId: doc.ownerId,
+        email: owner?.email || null,
+        type: 'ACCESS_REQUEST',
+        title: `New access request (${requestedPermission})`,
+        message: `${req.user.email} requested ${requestedPermission} access to "${doc.originalName}".`,
+        documentUuid: doc.uuid,
       });
     }
 
@@ -217,6 +229,15 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         details: 'Granted via access request approval',
         ipAddress: getClientIp(req),
       });
+
+      await notifyUser({
+        userId: accessReq.requesterId._id,
+        email: accessReq.requesterId.email,
+        type: 'REQUEST_DECIDED',
+        title: `Access request approved (${grantedPermission})`,
+        message: `Your request for "${doc.originalName}" was approved with ${grantedPermission} access.`,
+        documentUuid: doc.uuid,
+      });
     } else {
       await recordAudit({
         actorId: req.user._id,
@@ -226,6 +247,15 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         targetUser: accessReq.requesterId,
         permission: accessReq.requestedPermission,
         ipAddress: getClientIp(req),
+      });
+
+      await notifyUser({
+        userId: accessReq.requesterId._id,
+        email: accessReq.requesterId.email,
+        type: 'REQUEST_DECIDED',
+        title: 'Access request denied',
+        message: `Your access request for document ${doc.uuid} was denied by the owner.`,
+        documentUuid: doc.uuid,
       });
     }
 

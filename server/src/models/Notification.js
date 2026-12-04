@@ -1,0 +1,59 @@
+import mongoose from 'mongoose';
+
+const notificationSchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
+    type: {
+      type: String,
+      enum: [
+        'WELCOME',
+        'DOCUMENT_SHARED',
+        'ACCESS_REVOKED',
+        'ACCESS_REQUEST',
+        'REQUEST_DECIDED',
+        'ROLE_CHANGED',
+      ],
+      required: true,
+    },
+    title: {
+      type: String,
+      required: true,
+      maxlength: 140,
+    },
+    message: {
+      type: String,
+      required: true,
+      maxlength: 500,
+    },
+    documentUuid: {
+      type: String,
+      default: null,
+    },
+    read: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    emailStatus: {
+      type: String,
+      enum: ['skipped', 'sent', 'failed'],
+      default: 'skipped',
+    },
+  },
+  {
+    timestamps: true,
+    toJSON: {
+      transform(_doc, ret) {
+        delete ret.__v;
+        return ret;
+      },
+    },
+  }
+);
+
+export const Notification = mongoose.model('Notification', notificationSchema);

@@ -11,6 +11,7 @@ import {
 } from '../services/authzService.js';
 import { streamGridFsToResponse } from '../services/storageService.js';
 import { recordAudit } from '../services/auditService.js';
+import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
 
@@ -146,6 +147,15 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       ipAddress: getClientIp(req),
     });
 
+    await notifyUser({
+      userId: targetUser._id,
+      email: targetUser.email,
+      type: 'DOCUMENT_SHARED',
+      title: `Document shared with you (${permission})`,
+      message: `${req.user.name} (${req.user.email}) shared "${doc.originalName}" with you (${permission} access).`,
+      documentUuid: doc.uuid,
+    });
+
     return res.status(201).json({
       share: {
         id: share._id,
@@ -212,6 +222,16 @@ router.delete('/documents/:uuid', requireAuth, async (req, res, next) => {
         details: 'Revoked via Revoke All',
         ipAddress: getClientIp(req),
       });
+      if (share.sharedWithUserId) {
+        await notifyUser({
+          userId: share.sharedWithUserId._id,
+          email: share.sharedWithUserId.email,
+          type: 'ACCESS_REVOKED',
+          title: 'Document access revoked',
+          message: `Your access to "${doc.originalName}" was revoked by ${req.user.email}.`,
+          documentUuid: doc.uuid,
+        });
+      }
     }
 
     return res.status(200).json({ revokedCount: activeShares.length });
@@ -267,6 +287,17 @@ router.delete('/documents/:uuid/:shareId', requireAuth, async (req, res, next) =
       permission: share.permission,
       ipAddress: getClientIp(req),
     });
+
+    if (share.sharedWithUserId) {
+      await notifyUser({
+        userId: share.sharedWithUserId._id,
+        email: share.sharedWithUserId.email,
+        type: 'ACCESS_REVOKED',
+        title: 'Document access revoked',
+        message: `Your access to "${doc.originalName}" was revoked by ${req.user.email}.`,
+        documentUuid: doc.uuid,
+      });
+    }
 
     return res.status(200).json({ revoked: true, shareId: share._id });
   } catch (err) {

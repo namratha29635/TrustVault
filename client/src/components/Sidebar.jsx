@@ -28,7 +28,7 @@ function roleSummary(role) {
 }
 
 export default function Sidebar() {
-  const { user, logout } = useAuth();
+  const { user, unreadCount, logout } = useAuth();
   const navigate = useNavigate();
 
   async function handleLogout() {
@@ -74,6 +74,13 @@ export default function Sidebar() {
           className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
         >
           <span>Access Requests</span>
+        </NavLink>
+        <NavLink
+          to="/notifications"
+          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+        >
+          <span>Notifications</span>
+          {unreadCount > 0 && <span className="badge badge-warn">{unreadCount}</span>}
         </NavLink>
 
         <div className="sidebar-section-label">Security & Governance</div>

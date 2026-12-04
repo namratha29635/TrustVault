@@ -8,7 +8,10 @@ import { User } from '../src/models/User.js';
 import { Document } from '../src/models/Document.js';
 import { DocumentShare } from '../src/models/DocumentShare.js';
 import { AuditLog } from '../src/models/AuditLog.js';
+import { AccessRequest } from '../src/models/AccessRequest.js';
+import { Notification } from '../src/models/Notification.js';
 import { verifyAuditChain } from '../src/services/auditService.js';
+import { setMailTransporterForTest } from '../src/services/notificationService.js';
 
 let mongod;
 let app;
@@ -32,6 +35,8 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       Document.syncIndexes(),
       DocumentShare.syncIndexes(),
       AuditLog.syncIndexes(),
+      AccessRequest.syncIndexes(),
+      Notification.syncIndexes(),
     ]);
     app = createApp();
   });
@@ -44,11 +49,14 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
   });
 
   beforeEach(async () => {
+    setMailTransporterForTest(null);
     await Promise.all([
       User.deleteMany({}),
       Document.deleteMany({}),
       DocumentShare.deleteMany({}),
       AuditLog.collection.deleteMany({}),
+      AccessRequest.deleteMany({}),
+      Notification.deleteMany({}),
     ]);
   });
 
@@ -653,5 +661,47 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
 
     assert.equal((await bob.get(`/api/documents/${docUuid}/view`)).status, 200);
     assert.equal((await bob.get(`/api/documents/${docUuid}/download`)).status, 403);
+  });
+
+  it('dispatches role-specific welcome email & in-app notifications without leaking across users', async () => {
+    const sentEmails = [];
+    setMailTransporterForTest({
+      async sendMail(mail) {
+        sentEmails.push(mail);
+        return { messageId: 'mock-id' };
+      },
+    });
+
+    const alice = request.agent(app);
+    await alice.post('/api/auth/register').send({
+      name: 'Alice Editor',
+      email: 'alice.editor@example.com',
+      password: 'Password123!',
+      role: 'editor',
+    });
+    await alice.post('/api/auth/login').send({
+      email: 'alice.editor@example.com',
+      password: 'Password123!',
+    });
+
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].to, 'alice.editor@example.com');
+    assert.match(sentEmails[0].subject, /EDITOR/);
+    assert.match(sentEmails[0].text, /"editor" role/);
+
+    const aliceNotifs = await alice.get('/api/notifications');
+    assert.equal(aliceNotifs.status, 200);
+    assert.equal(aliceNotifs.body.unreadCount, 1);
+    assert.equal(aliceNotifs.body.notifications[0].emailStatus, 'sent');
+
+    // Bob cannot read or mark Alice's notification as read (IDOR protection)
+    const { agent: bob } = await registerAndAgent({
+      name: 'Bob',
+      email: 'bob@example.com',
+    });
+    const bobIdorAttempt = await bob.patch(
+      `/api/notifications/${aliceNotifs.body.notifications[0].id}/read`
+    );
+    assert.equal(bobIdorAttempt.status, 404);
   });
 });

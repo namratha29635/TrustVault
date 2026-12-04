@@ -56,6 +56,11 @@ Required variables:
 - `PORT` — defaults to `5000`
 - `MAX_FILE_SIZE_MB` — defaults to `10`
 
+Optional variables:
+- `ADMIN_SIGNUP_CODE` — secret invite code required when selecting the **Admin** role card on `/register`
+- `ADMIN_EMAIL`, `ADMIN_NAME`, `ADMIN_PASSWORD` — seeds an initial Admin account during `npm run migrate`
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` — enables real email notifications alongside live in-app SSE notifications
+
 ### 3. Run Database Migrations (Indexes + Optional Admin Seed)
 ```bash
 npm run migrate
