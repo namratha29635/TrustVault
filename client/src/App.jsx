@@ -4,6 +4,7 @@ import Navbar from './components/Navbar.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
+import LandingPage from './pages/LandingPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import SharedWithMePage from './pages/SharedWithMePage.jsx';
 import AccessRequestsPage from './pages/AccessRequestsPage.jsx';
@@ -78,6 +79,14 @@ function AppShell() {
         <main className="container">
           <FlashBanner />
           <Routes>
+            <Route
+              path="/"
+              element={
+                <GuestOnlyRoute>
+                  <LandingPage />
+                </GuestOnlyRoute>
+              }
+            />
             <Route
               path="/login"
               element={
