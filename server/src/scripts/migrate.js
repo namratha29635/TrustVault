@@ -1,0 +1,52 @@
+import bcrypt from 'bcryptjs';
+import { getEnv } from '../config/env.js';
+import { connectDatabase, disconnectDatabase } from '../config/db.js';
+import { User } from '../models/User.js';
+import { Document } from '../models/Document.js';
+import { DocumentShare } from '../models/DocumentShare.js';
+import { AuditLog } from '../models/AuditLog.js';
+
+async function migrate() {
+  const env = getEnv();
+  await connectDatabase(env.mongodbUri);
+
+  console.log('Syncing Mongoose indexes...');
+  await Promise.all([
+    User.syncIndexes(),
+    Document.syncIndexes(),
+    DocumentShare.syncIndexes(),
+    AuditLog.syncIndexes(),
+  ]);
+  console.log('Indexes synced successfully.');
+
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const adminName = process.env.ADMIN_NAME?.trim();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+
+  if (adminEmail && adminName && adminPassword) {
+    const existing = await User.findOne({ email: adminEmail });
+    if (!existing) {
+      const passwordHash = await bcrypt.hash(adminPassword, 12);
+      await User.create({
+        name: adminName,
+        email: adminEmail,
+        passwordHash,
+        role: 'admin',
+      });
+      console.log(`Seeded admin account: ${adminEmail}`);
+    } else {
+      console.log(`Admin account already exists: ${adminEmail}`);
+    }
+  } else {
+    console.log('ADMIN_* env vars not set; skipping admin seed.');
+  }
+
+  await disconnectDatabase();
+  console.log('Migration complete.');
+}
+
+migrate().catch(async (err) => {
+  console.error('Migration failed:', err);
+  await disconnectDatabase();
+  process.exit(1);
+});
