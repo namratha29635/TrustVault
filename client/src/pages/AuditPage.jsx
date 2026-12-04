@@ -3,9 +3,23 @@ import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import AuditTable from '../components/AuditTable.jsx';
 
+const ACTION_FILTERS = [
+  'ALL',
+  'LOGIN',
+  'REGISTER',
+  'UPLOAD',
+  'SHARE',
+  'VIEW',
+  'DOWNLOAD',
+  'REVOKE',
+  'DELETE',
+  'ACCESS_DENIED',
+];
+
 export default function AuditPage() {
   const { user } = useAuth();
   const [scope, setScope] = useState('my');
+  const [actionFilter, setActionFilter] = useState('ALL');
   const [logs, setLogs] = useState([]);
   const [verification, setVerification] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -30,6 +44,9 @@ export default function AuditPage() {
     loadAudit(scope);
   }, [scope]);
 
+  const filteredLogs =
+    actionFilter === 'ALL' ? logs : logs.filter((entry) => entry.action === actionFilter);
+
   return (
     <div className="card">
       <div className="card-header">
@@ -42,6 +59,20 @@ export default function AuditPage() {
         </div>
 
         <div className="row-actions">
+          <select
+            className="select"
+            value={actionFilter}
+            onChange={(e) => setActionFilter(e.target.value)}
+            style={{ width: 'auto' }}
+            aria-label="Filter by action"
+          >
+            {ACTION_FILTERS.map((act) => (
+              <option key={act} value={act}>
+                {act === 'ALL' ? 'All Actions' : act}
+              </option>
+            ))}
+          </select>
+
           {user?.role === 'admin' && (
             <select
               className="select"
@@ -63,7 +94,7 @@ export default function AuditPage() {
       {loading ? (
         <p className="muted">Verifying audit chain…</p>
       ) : (
-        <AuditTable logs={logs} verification={verification} />
+        <AuditTable logs={filteredLogs} verification={verification} />
       )}
     </div>
   );

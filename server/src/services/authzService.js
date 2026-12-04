@@ -53,10 +53,12 @@ export async function resolveDocumentAccess(user, doc) {
     };
   }
 
+  const now = new Date();
   const activeShare = await DocumentShare.findOne({
     documentId: doc._id,
     sharedWithUserId: user._id,
     revokedAt: null,
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
   });
 
   if (!activeShare) {
@@ -84,7 +86,7 @@ export async function resolveDocumentAccess(user, doc) {
 
 /**
  * Resolves a share token strictly for the currently authenticated user.
- * Refuses if token is unknown, belongs to another user, or has been revoked.
+ * Refuses if token is unknown, belongs to another user, has been revoked, or expired.
  */
 export async function resolveShareTokenForUser(user, shareToken) {
   if (!user || typeof shareToken !== 'string' || !/^[a-f0-9]{64}$/i.test(shareToken)) {
@@ -107,6 +109,10 @@ export async function resolveShareTokenForUser(user, shareToken) {
 
   if (share.revokedAt !== null) {
     return { status: 'revoked', share, doc };
+  }
+
+  if (share.expiresAt && share.expiresAt <= new Date()) {
+    return { status: 'expired', share, doc };
   }
 
   return { status: 'allowed', share, doc };

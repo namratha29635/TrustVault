@@ -1,0 +1,76 @@
+import express from 'express';
+import { User } from '../models/User.js';
+import { Document } from '../models/Document.js';
+import { DocumentShare } from '../models/DocumentShare.js';
+import { AuditLog } from '../models/AuditLog.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { verifyAuditChain } from '../services/auditService.js';
+
+const router = express.Router();
+
+router.use(requireAuth, requireAdmin);
+
+router.get('/overview', async (_req, res, next) => {
+  try {
+    const now = new Date();
+
+    const [users, docs, activeSharesAgg, docCountsAgg, deniedCount, verification] =
+      await Promise.all([
+        User.find({}).sort({ createdAt: -1 }).select('name email role createdAt').lean(),
+        Document.find({})
+          .sort({ createdAt: -1 })
+          .populate('ownerId', 'name email')
+          .lean(),
+        DocumentShare.aggregate([
+          {
+            $match: {
+              revokedAt: null,
+              $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+            },
+          },
+          { $group: { _id: '$documentId', count: { $sum: 1 } } },
+        ]),
+        Document.aggregate([{ $group: { _id: '$ownerId', count: { $sum: 1 } } }]),
+        AuditLog.countDocuments({ action: 'ACCESS_DENIED' }),
+        verifyAuditChain(),
+      ]);
+
+    const shareCountMap = new Map(activeSharesAgg.map((s) => [String(s._id), s.count]));
+    const docCountMap = new Map(docCountsAgg.map((d) => [String(d._id), d.count]));
+
+    const totalActiveShares = activeSharesAgg.reduce((sum, s) => sum + s.count, 0);
+
+    return res.status(200).json({
+      stats: {
+        totalUsers: users.length,
+        totalDocuments: docs.length,
+        activeShares: totalActiveShares,
+        deniedAttempts: deniedCount,
+      },
+      verification,
+      users: users.map((u) => ({
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        createdAt: u.createdAt,
+        documentCount: docCountMap.get(String(u._id)) || 0,
+      })),
+      documents: docs.map((d) => ({
+        uuid: d.uuid,
+        originalName: d.originalName,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        createdAt: d.createdAt,
+        owner: d.ownerId
+          ? { name: d.ownerId.name, email: d.ownerId.email }
+          : { name: 'Unknown', email: '' },
+        activeShareCount: shareCountMap.get(String(d._id)) || 0,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+export default router;

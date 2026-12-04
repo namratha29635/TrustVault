@@ -41,3 +41,14 @@ This log tracks how AI assistance was used to build **TrustVault**, where initia
 - **Context:** Designing a tamper-evident hash chain (`prevHash` -> `entryHash`) in MongoDB.
 - **What was wrong:** A naive implementation that reads `AuditLog.findOne().sort({ sequence: -1 })` and inserts in parallel async handlers would fork `prevHash` and collide on unique `sequence` under concurrent requests.
 - **What we did:** Serialized all `recordAudit()` writes through an in-process promise queue (`writeQueue` in `server/src/services/auditService.js`) with error-resilient continuation and implemented `verifyAuditChain()` to detect any sequence gaps or out-of-band DB edits.
+
+## Entry 7 — Auto-Login After Signup UX/Security Mismatch
+- **Context:** Testing the account registration flow in the browser.
+- **What was wrong:** `POST /api/auth/register` initially created an active session immediately and redirected straight to the dashboard without prompting the user to sign in or showing confirmation notifications.
+- **What we did:** Removed session creation from `/register` (`server/src/routes/auth.js`), updated `RegisterPage.jsx` to redirect to `/login` with an `"Account created successfully! Please sign in to continue."` notification, and added explicit sign-in/sign-out notifications via `AuthContext.jsx`. Updated `security.test.js` to assert `401` on `/api/auth/me` immediately after registration until explicit login.
+
+## Entry 8 — ES Module Import-Order Bug in Rate Limiter Test Bypass
+- **Context:** Adding new security tests (`security.test.js`) after requiring explicit login per user.
+- **What was wrong:** `createAuthLimiter()` in `server/src/routes/auth.js` checked `process.env.NODE_ENV === 'test'` once at module import time. Because ESM `import` statements hoist before `before()` hooks run, `NODE_ENV` was not yet `'test'` when `auth.js` loaded — causing tests 8–10 to hit HTTP `429 Too Many Requests` once requests crossed 30.
+- **What we did:** Replaced the import-time conditional with `express-rate-limit`'s dynamic `skip: () => process.env.NODE_ENV === 'test'` option so test mode bypasses rate limiting reliably at request time while keeping production/dev rate limiting active.
+

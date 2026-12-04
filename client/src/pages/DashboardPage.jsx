@@ -4,6 +4,7 @@ import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
 
 export default function DashboardPage() {
   const [tab, setTab] = useState('mine');
+  const [query, setQuery] = useState('');
   const [myDocs, setMyDocs] = useState([]);
   const [sharedDocs, setSharedDocs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -76,6 +77,20 @@ export default function DashboardPage() {
     }
   }
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredMine = myDocs.filter(
+    (d) =>
+      !normalizedQuery ||
+      d.originalName.toLowerCase().includes(normalizedQuery) ||
+      d.uuid.toLowerCase().includes(normalizedQuery)
+  );
+  const filteredShared = sharedDocs.filter(
+    (d) =>
+      !normalizedQuery ||
+      d.originalName.toLowerCase().includes(normalizedQuery) ||
+      d.owner.email.toLowerCase().includes(normalizedQuery)
+  );
+
   return (
     <div>
       {error && <div className="alert alert-error">{error}</div>}
@@ -100,42 +115,119 @@ export default function DashboardPage() {
       </div>
 
       <div className="card">
-        <div className="tabs">
-          <button
-            type="button"
-            className={`tab ${tab === 'mine' ? 'active' : ''}`}
-            onClick={() => setTab('mine')}
-          >
-            My Documents ({myDocs.length})
-          </button>
-          <button
-            type="button"
-            className={`tab ${tab === 'shared' ? 'active' : ''}`}
-            onClick={() => setTab('shared')}
-          >
-            Shared With Me ({sharedDocs.length})
-          </button>
+        <div className="card-header" style={{ marginBottom: 8 }}>
+          <div className="tabs" style={{ marginBottom: 0, borderBottom: 'none' }}>
+            <button
+              type="button"
+              className={`tab ${tab === 'mine' ? 'active' : ''}`}
+              onClick={() => setTab('mine')}
+            >
+              My Documents ({myDocs.length})
+            </button>
+            <button
+              type="button"
+              className={`tab ${tab === 'shared' ? 'active' : ''}`}
+              onClick={() => setTab('shared')}
+            >
+              Shared With Me ({sharedDocs.length})
+            </button>
+          </div>
+
+          <input
+            type="search"
+            className="input"
+            placeholder="Filter by filename, UUID, or owner…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            style={{ width: 'auto', minWidth: 240 }}
+          />
         </div>
 
-        {loading ? (
-          <p className="muted">Loading documents…</p>
-        ) : tab === 'mine' ? (
-          myDocs.length === 0 ? (
-            <p className="muted">You have not uploaded any documents yet.</p>
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+          {loading ? (
+            <p className="muted">Loading documents…</p>
+          ) : tab === 'mine' ? (
+            filteredMine.length === 0 ? (
+              <p className="muted">
+                {myDocs.length === 0
+                  ? 'You have not uploaded any documents yet.'
+                  : 'No documents match your filter.'}
+              </p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Document</th>
+                      <th>Size</th>
+                      <th>Sharing</th>
+                      <th>Uploaded</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredMine.map((doc) => (
+                      <tr key={doc.uuid}>
+                        <td>
+                          <div>
+                            <strong>{doc.originalName}</strong>
+                          </div>
+                          <div className="mono muted">{doc.uuid}</div>
+                        </td>
+                        <td>{formatBytes(doc.sizeBytes)}</td>
+                        <td>
+                          {doc.activeShareCount > 0 ? (
+                            <span className="badge badge-info">
+                              Shared ({doc.activeShareCount})
+                            </span>
+                          ) : (
+                            <span className="badge badge-neutral">Private</span>
+                          )}
+                        </td>
+                        <td>{formatDateTime(doc.createdAt)}</td>
+                        <td>
+                          <div className="row-actions">
+                            <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
+                              Open / Manage
+                            </Link>
+                            <a className="btn btn-secondary btn-sm" href={`/api/documents/${doc.uuid}/download`}>
+                              Download
+                            </a>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDelete(doc.uuid, doc.originalName)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : filteredShared.length === 0 ? (
+            <p className="muted">
+              {sharedDocs.length === 0
+                ? 'No documents are currently shared with you.'
+                : 'No shared documents match your filter.'}
+            </p>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>Document</th>
-                    <th>Size</th>
-                    <th>Sharing</th>
-                    <th>Uploaded</th>
+                    <th>Owner</th>
+                    <th>Your Permission</th>
+                    <th>Expires</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {myDocs.map((doc) => (
+                  {filteredShared.map((doc) => (
                     <tr key={doc.uuid}>
                       <td>
                         <div>
@@ -143,32 +235,33 @@ export default function DashboardPage() {
                         </div>
                         <div className="mono muted">{doc.uuid}</div>
                       </td>
-                      <td>{formatBytes(doc.sizeBytes)}</td>
                       <td>
-                        {doc.activeShareCount > 0 ? (
-                          <span className="badge badge-info">
-                            Shared ({doc.activeShareCount})
-                          </span>
-                        ) : (
-                          <span className="badge badge-neutral">Private</span>
-                        )}
+                        <div>{doc.owner.name}</div>
+                        <div className="muted">{doc.owner.email}</div>
                       </td>
-                      <td>{formatDateTime(doc.createdAt)}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            doc.permission === 'download' ? 'badge-success' : 'badge-warn'
+                          }`}
+                        >
+                          {doc.permission === 'download' ? 'View & Download' : 'View Only'}
+                        </span>
+                      </td>
+                      <td>{doc.expiresAt ? formatDateTime(doc.expiresAt) : 'No expiry'}</td>
                       <td>
                         <div className="row-actions">
                           <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
-                            Open / Manage
+                            Open
                           </Link>
-                          <a className="btn btn-secondary btn-sm" href={`/api/documents/${doc.uuid}/download`}>
-                            Download
-                          </a>
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => handleDelete(doc.uuid, doc.originalName)}
-                          >
-                            Delete
-                          </button>
+                          {doc.permission === 'download' && (
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`/api/documents/${doc.uuid}/download`}
+                            >
+                              Download
+                            </a>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -176,65 +269,8 @@ export default function DashboardPage() {
                 </tbody>
               </table>
             </div>
-          )
-        ) : sharedDocs.length === 0 ? (
-          <p className="muted">No documents are currently shared with you.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Document</th>
-                  <th>Owner</th>
-                  <th>Your Permission</th>
-                  <th>Shared On</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sharedDocs.map((doc) => (
-                  <tr key={doc.uuid}>
-                    <td>
-                      <div>
-                        <strong>{doc.originalName}</strong>
-                      </div>
-                      <div className="mono muted">{doc.uuid}</div>
-                    </td>
-                    <td>
-                      <div>{doc.owner.name}</div>
-                      <div className="muted">{doc.owner.email}</div>
-                    </td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          doc.permission === 'download' ? 'badge-success' : 'badge-warn'
-                        }`}
-                      >
-                        {doc.permission === 'download' ? 'View & Download' : 'View Only'}
-                      </span>
-                    </td>
-                    <td>{formatDateTime(doc.sharedAt)}</td>
-                    <td>
-                      <div className="row-actions">
-                        <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
-                          Open
-                        </Link>
-                        {doc.permission === 'download' && (
-                          <a
-                            className="btn btn-secondary btn-sm"
-                            href={`/api/documents/${doc.uuid}/download`}
-                          >
-                            Download
-                          </a>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

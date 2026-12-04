@@ -11,6 +11,7 @@ import authRoutes from './routes/auth.js';
 import documentRoutes from './routes/documents.js';
 import shareRoutes from './routes/shares.js';
 import auditRoutes from './routes/audit.js';
+import adminRoutes from './routes/admin.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -77,6 +78,7 @@ export function createApp() {
   app.use('/api/documents', documentRoutes);
   app.use('/api/shares', shareRoutes);
   app.use('/api/audit', auditRoutes);
+  app.use('/api/admin', adminRoutes);
 
   app.use('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

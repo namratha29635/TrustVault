@@ -28,16 +28,18 @@ export default function Navbar() {
               My Documents
             </NavLink>
             <NavLink to="/audit">Audit Trail</NavLink>
+            {user.role === 'admin' && <NavLink to="/admin">Admin Console</NavLink>}
           </nav>
 
           <div className="navbar-user">
             <span>
               {user.name} ({user.email})
-              {user.role === 'admin' && (
-                <span className="badge badge-warn" style={{ marginLeft: 8 }}>
-                  Admin
-                </span>
-              )}
+              <span
+                className={`badge ${user.role === 'admin' ? 'badge-warn' : 'badge-neutral'}`}
+                style={{ marginLeft: 8 }}
+              >
+                {user.role === 'admin' ? 'Admin' : 'User'}
+              </span>
             </span>
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
               Log out

@@ -41,6 +41,11 @@ const documentShareSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    expiresAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
   },
   {
     timestamps: true,

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function RegisterPage() {
-  const { register } = useAuth();
+  const { register, clearFlash } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -15,10 +15,11 @@ export default function RegisterPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    clearFlash();
     setSubmitting(true);
     try {
       await register(name, email, password);
-      navigate('/', { replace: true });
+      navigate('/login', { replace: true });
     } catch (err) {
       setError(err.message || 'Registration failed.');
     } finally {

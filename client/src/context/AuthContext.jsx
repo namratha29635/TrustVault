@@ -6,6 +6,15 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [flash, setFlash] = useState(null);
+
+  function showFlash(message, type = 'success') {
+    setFlash({ message, type });
+  }
+
+  function clearFlash() {
+    setFlash(null);
+  }
 
   async function refreshSession() {
     try {
@@ -28,6 +37,7 @@ export function AuthProvider({ children }) {
       body: JSON.stringify({ email, password }),
     });
     setUser(data.user);
+    showFlash(data.message || 'Signed in successfully!', 'success');
     return data.user;
   }
 
@@ -36,17 +46,33 @@ export function AuthProvider({ children }) {
       method: 'POST',
       body: JSON.stringify({ name, email, password }),
     });
-    setUser(data.user);
-    return data.user;
+    showFlash(
+      data.message || 'Account created successfully! Please sign in to continue.',
+      'success'
+    );
+    return data;
   }
 
   async function logout() {
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setUser(null);
+    showFlash('Signed out successfully.', 'info');
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshSession }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        flash,
+        showFlash,
+        clearFlash,
+        login,
+        register,
+        logout,
+        refreshSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

@@ -15,9 +15,11 @@ let app;
 
 async function registerAndAgent({ name, email, password = 'Password123!' }) {
   const agent = request.agent(app);
-  const res = await agent.post('/api/auth/register').send({ name, email, password });
-  assert.equal(res.status, 201);
-  return { agent, user: res.body.user };
+  const reg = await agent.post('/api/auth/register').send({ name, email, password });
+  assert.equal(reg.status, 201);
+  const login = await agent.post('/api/auth/login').send({ email, password });
+  assert.equal(login.status, 200);
+  return { agent, user: login.body.user };
 }
 
 describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
@@ -50,7 +52,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     ]);
   });
 
-  it('prevents privilege escalation on signup and enforces server-side session auth', async () => {
+  it('prevents privilege escalation on signup, requires explicit sign-in, and enforces server-side session auth', async () => {
     const agent = request.agent(app);
     const reg = await agent.post('/api/auth/register').send({
       name: 'Mallory',
@@ -62,8 +64,22 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.equal(reg.status, 201);
     assert.equal(reg.body.user.role, 'user');
 
-    const adminRes = await agent.get('/api/audit/all');
-    assert.equal(adminRes.status, 403);
+    // Signup must NOT auto-create a session
+    const beforeLogin = await agent.get('/api/auth/me');
+    assert.equal(beforeLogin.status, 401);
+
+    // Explicit sign-in creates session
+    const login = await agent.post('/api/auth/login').send({
+      email: 'mallory@example.com',
+      password: 'Password123!',
+    });
+    assert.equal(login.status, 200);
+
+    const adminAuditRes = await agent.get('/api/audit/all');
+    assert.equal(adminAuditRes.status, 403);
+
+    const adminOverviewRes = await agent.get('/api/admin/overview');
+    assert.equal(adminOverviewRes.status, 403);
 
     const logoutRes = await agent.post('/api/auth/logout');
     assert.equal(logoutRes.status, 200);
@@ -374,5 +390,101 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       .filter((l) => l.documentUuid === docUuid)
       .map((l) => l.action);
     assert.deepEqual(docEvents, ['DELETE', 'ACCESS_DENIED', 'REVOKE', 'VIEW', 'SHARE', 'UPLOAD']);
+  });
+
+  it('enforces share expiration and Revoke All Access immediately', async () => {
+    const { agent: alice } = await registerAndAgent({
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    const { agent: bob } = await registerAndAgent({
+      name: 'Bob',
+      email: 'bob@example.com',
+    });
+    const { agent: charlie } = await registerAndAgent({
+      name: 'Charlie',
+      email: 'charlie@example.com',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .attach('file', Buffer.from('Time-limited doc'), 'timed.txt');
+    const docUuid = uploadRes.body.document.uuid;
+
+    const bobShare = await alice.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'bob@example.com',
+      permission: 'download',
+      expiresInHours: 1,
+    });
+    assert.equal(bobShare.status, 201);
+    assert.ok(bobShare.body.share.expiresAt);
+
+    const charlieShare = await alice.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'charlie@example.com',
+      permission: 'view',
+    });
+    assert.equal(charlieShare.status, 201);
+
+    // Expire Bob's share in DB -> immediately blocked across doc and token routes
+    await DocumentShare.updateOne(
+      { _id: bobShare.body.share.id },
+      { $set: { expiresAt: new Date(Date.now() - 1000) } }
+    );
+    assert.equal((await bob.get(`/api/documents/${docUuid}/view`)).status, 403);
+    assert.equal(
+      (await bob.get(`/api/shares/token/${bobShare.body.share.shareToken}/download`)).status,
+      403
+    );
+
+    // Non-owner cannot trigger Revoke All
+    assert.equal((await charlie.delete(`/api/shares/documents/${docUuid}`)).status, 403);
+
+    // Owner triggers Revoke All -> Charlie loses access immediately
+    const revokeAll = await alice.delete(`/api/shares/documents/${docUuid}`);
+    assert.equal(revokeAll.status, 200);
+    assert.equal((await charlie.get(`/api/documents/${docUuid}/view`)).status, 403);
+  });
+
+  it('supports Admin governance & audit oversight while protecting private document bytes', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    await User.create({
+      name: 'Security Admin',
+      email: 'admin@example.com',
+      passwordHash,
+      role: 'admin',
+    });
+
+    const { agent: alice } = await registerAndAgent({
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .attach('file', Buffer.from('Private confidential bytes'), 'private.txt');
+    const docUuid = uploadRes.body.document.uuid;
+
+    const adminAgent = request.agent(app);
+    const loginRes = await adminAgent.post('/api/auth/login').send({
+      email: 'admin@example.com',
+      password: 'AdminPass123!',
+    });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.user.role, 'admin');
+
+    const overview = await adminAgent.get('/api/admin/overview');
+    assert.equal(overview.status, 200);
+    assert.equal(overview.body.stats.totalDocuments, 1);
+    assert.equal(overview.body.verification.valid, true);
+    assert.equal(overview.body.users[0].passwordHash, undefined);
+
+    // Admin can inspect document audit trail (G4 / audit visibility)
+    const auditRes = await adminAgent.get(`/api/audit/documents/${docUuid}`);
+    assert.equal(auditRes.status, 200);
+
+    // Admin still cannot read private document bytes unless explicitly shared (G1)
+    const viewRes = await adminAgent.get(`/api/documents/${docUuid}/view`);
+    assert.equal(viewRes.status, 403);
   });
 });

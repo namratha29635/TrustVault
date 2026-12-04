@@ -46,6 +46,7 @@ router.get('/documents/:uuid', requireAuth, async (req, res, next) => {
         shareToken: s.revokedAt ? null : s.shareToken,
         createdAt: s.createdAt,
         revokedAt: s.revokedAt,
+        expiresAt: s.expiresAt || null,
         sharedWith: s.sharedWithUserId
           ? {
               id: s.sharedWithUserId._id,
@@ -83,12 +84,24 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
     const targetEmail =
       typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const permission = req.body?.permission;
+    const rawHours = req.body?.expiresInHours;
 
     if (!targetEmail) {
       return res.status(400).json({ error: 'Recipient email is required.' });
     }
     if (permission !== 'view' && permission !== 'download') {
       return res.status(400).json({ error: "Permission must be 'view' or 'download'." });
+    }
+
+    let expiresAt = null;
+    if (rawHours !== undefined && rawHours !== null && rawHours !== '') {
+      const hours = Number(rawHours);
+      if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) {
+        return res
+          .status(400)
+          .json({ error: 'Expiration hours must be between 0.01 and 8760 (1 year).' });
+      }
+      expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
     }
 
     const targetUser = await User.findOne({ email: targetEmail });
@@ -108,7 +121,8 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
 
     if (share) {
       share.permission = permission;
-      // Rotate share token on permission change so old links reflect updated posture
+      share.expiresAt = expiresAt;
+      // Rotate share token on permission/expiry change so old links reflect updated posture
       share.shareToken = crypto.randomBytes(32).toString('hex');
       await share.save();
     } else {
@@ -117,6 +131,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
         ownerId: doc.ownerId,
         sharedWithUserId: targetUser._id,
         permission,
+        expiresAt,
       });
     }
 
@@ -127,6 +142,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       document: doc,
       targetUser,
       permission,
+      details: expiresAt ? `Expires at ${expiresAt.toISOString()}` : null,
       ipAddress: getClientIp(req),
     });
 
@@ -137,6 +153,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
         shareToken: share.shareToken,
         createdAt: share.createdAt,
         revokedAt: share.revokedAt,
+        expiresAt: share.expiresAt || null,
         sharedWith: {
           id: targetUser._id,
           name: targetUser.name,
@@ -149,7 +166,61 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
   }
 });
 
-// Immediately revoke a share (owner or admin only - G2, G4)
+// Immediately revoke ALL active shares on a document (owner or admin only - G2, G4)
+router.delete('/documents/:uuid', requireAuth, async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    if (!canManageDocument(req.user, doc)) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ACCESS_DENIED',
+        document: doc,
+        details: 'Unauthorized attempt to revoke all shares',
+        ipAddress: getClientIp(req),
+      });
+      return res.status(403).json({ error: 'Only the document owner can revoke access.' });
+    }
+
+    const activeShares = await DocumentShare.find({
+      documentId: doc._id,
+      revokedAt: null,
+    }).populate('sharedWithUserId', 'email name');
+
+    if (activeShares.length === 0) {
+      return res.status(200).json({ revokedCount: 0 });
+    }
+
+    const now = new Date();
+    await DocumentShare.updateMany(
+      { _id: { $in: activeShares.map((s) => s._id) } },
+      { $set: { revokedAt: now, revokedBy: req.user._id } }
+    );
+
+    for (const share of activeShares) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'REVOKE',
+        document: doc,
+        targetUser: share.sharedWithUserId || null,
+        permission: share.permission,
+        details: 'Revoked via Revoke All',
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    return res.status(200).json({ revokedCount: activeShares.length });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Immediately revoke a single share (owner or admin only - G2, G4)
 router.delete('/documents/:uuid/:shareId', requireAuth, async (req, res, next) => {
   try {
     const doc = await findDocumentByUuid(req.params.uuid);
@@ -209,7 +280,11 @@ async function resolveAndGuardShareToken(req, res, actionLabel) {
     res.status(404).json({ error: 'Share link not found.' });
     return null;
   }
-  if (result.status === 'forbidden_wrong_user' || result.status === 'revoked') {
+  if (
+    result.status === 'forbidden_wrong_user' ||
+    result.status === 'revoked' ||
+    result.status === 'expired'
+  ) {
     await recordAudit({
       actorId: req.user._id,
       actorEmail: req.user.email,
@@ -218,12 +293,13 @@ async function resolveAndGuardShareToken(req, res, actionLabel) {
       details: `Share token ${actionLabel} rejected (${result.status})`,
       ipAddress: getClientIp(req),
     });
-    res.status(403).json({
-      error:
-        result.status === 'revoked'
-          ? 'Access via this share link has been revoked.'
-          : 'This share link is not authorized for your account.',
-    });
+    const errorMessage =
+      result.status === 'revoked'
+        ? 'Access via this share link has been revoked.'
+        : result.status === 'expired'
+          ? 'This share link has expired.'
+          : 'This share link is not authorized for your account.';
+    res.status(403).json({ error: errorMessage });
     return null;
   }
   return result;

@@ -9,20 +9,14 @@ const router = express.Router();
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function createAuthLimiter() {
-  if (process.env.NODE_ENV === 'test') {
-    return (_req, _res, next) => next();
-  }
-  return rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 30,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Too many authentication attempts. Please try again later.' },
-  });
-}
-
-const authLimiter = createAuthLimiter();
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+  message: { error: 'Too many authentication attempts. Please try again later.' },
+});
 
 function regenerateSession(req) {
   return new Promise((resolve, reject) => {
@@ -73,10 +67,6 @@ router.post('/register', authLimiter, async (req, res, next) => {
       role: 'user',
     });
 
-    await regenerateSession(req);
-    req.session.userId = user._id.toString();
-    await saveSession(req);
-
     await recordAudit({
       actorId: user._id,
       actorEmail: user.email,
@@ -85,6 +75,7 @@ router.post('/register', authLimiter, async (req, res, next) => {
     });
 
     return res.status(201).json({
+      message: 'Account created successfully! Please sign in to continue.',
       user: {
         id: user._id,
         name: user.name,
@@ -128,6 +119,7 @@ router.post('/login', authLimiter, async (req, res, next) => {
     });
 
     return res.status(200).json({
+      message: 'Signed in successfully.',
       user: {
         id: user._id,
         name: user.name,

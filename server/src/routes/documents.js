@@ -90,9 +90,16 @@ router.get('/mine', requireAuth, async (req, res, next) => {
       .sort({ createdAt: -1 })
       .lean();
 
+    const now = new Date();
     const docIds = docs.map((d) => d._id);
     const activeShares = await DocumentShare.aggregate([
-      { $match: { documentId: { $in: docIds }, revokedAt: null } },
+      {
+        $match: {
+          documentId: { $in: docIds },
+          revokedAt: null,
+          $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+        },
+      },
       { $group: { _id: '$documentId', count: { $sum: 1 } } },
     ]);
 
@@ -115,9 +122,11 @@ router.get('/mine', requireAuth, async (req, res, next) => {
 
 router.get('/shared-with-me', requireAuth, async (req, res, next) => {
   try {
+    const now = new Date();
     const shares = await DocumentShare.find({
       sharedWithUserId: req.user._id,
       revokedAt: null,
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
     })
       .sort({ createdAt: -1 })
       .populate('documentId')
@@ -135,6 +144,7 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
         permission: s.permission,
         shareToken: s.shareToken,
         sharedAt: s.createdAt,
+        expiresAt: s.expiresAt || null,
         owner: s.ownerId
           ? { name: s.ownerId.name, email: s.ownerId.email }
           : { name: 'Unknown', email: '' },

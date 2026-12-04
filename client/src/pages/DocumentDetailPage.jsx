@@ -17,6 +17,7 @@ export default function DocumentDetailPage() {
 
   const [shareEmail, setShareEmail] = useState('');
   const [sharePermission, setSharePermission] = useState('view');
+  const [expiresInHours, setExpiresInHours] = useState('');
   const [sharing, setSharing] = useState(false);
 
   async function loadAll() {
@@ -52,9 +53,17 @@ export default function DocumentDetailPage() {
     try {
       await apiRequest(`/api/shares/documents/${uuid}`, {
         method: 'POST',
-        body: JSON.stringify({ email: shareEmail, permission: sharePermission }),
+        body: JSON.stringify({
+          email: shareEmail,
+          permission: sharePermission,
+          expiresInHours: expiresInHours || null,
+        }),
       });
-      setNotice(`Shared with ${shareEmail} (${sharePermission}).`);
+      setNotice(
+        `Shared with ${shareEmail} (${sharePermission}${
+          expiresInHours ? `, expires in ${expiresInHours}h` : ''
+        }).`
+      );
       setShareEmail('');
       await loadAll();
     } catch (err) {
@@ -75,6 +84,21 @@ export default function DocumentDetailPage() {
       await loadAll();
     } catch (err) {
       setError(err.message || 'Revoke failed.');
+    }
+  }
+
+  async function handleRevokeAll() {
+    if (!window.confirm('Revoke ALL active shares on this document immediately?')) return;
+    setError('');
+    setNotice('');
+    try {
+      const res = await apiRequest(`/api/shares/documents/${uuid}`, {
+        method: 'DELETE',
+      });
+      setNotice(`Revoked ${res.revokedCount} active share(s) immediately.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Revoke all failed.');
     }
   }
 
@@ -110,8 +134,13 @@ export default function DocumentDetailPage() {
   }
 
   const { document: doc, access } = docData;
-  const activeShares = shares.filter((s) => !s.revokedAt);
-  const revokedShares = shares.filter((s) => s.revokedAt);
+  const now = Date.now();
+  const activeShares = shares.filter(
+    (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > now)
+  );
+  const inactiveShares = shares.filter(
+    (s) => s.revokedAt || (s.expiresAt && new Date(s.expiresAt).getTime() <= now)
+  );
 
   return (
     <div>
@@ -148,20 +177,27 @@ export default function DocumentDetailPage() {
         </div>
       </div>
 
-      <DocumentViewer
-        viewUrl={`/api/documents/${doc.uuid}/view`}
-        downloadUrl={`/api/documents/${doc.uuid}/download`}
-        mimeType={doc.mimeType}
-        originalName={doc.originalName}
-        canDownload={access.canDownload}
-      />
+      {access.canView && (
+        <DocumentViewer
+          viewUrl={`/api/documents/${doc.uuid}/view`}
+          downloadUrl={`/api/documents/${doc.uuid}/download`}
+          mimeType={doc.mimeType}
+          originalName={doc.originalName}
+          canDownload={access.canDownload}
+        />
+      )}
 
       {access.canManage && (
         <>
           <div className="card">
-            <h2 className="card-title" style={{ marginBottom: 12 }}>
-              Share & Access Control (Owner Only)
-            </h2>
+            <div className="card-header">
+              <h2 className="card-title">Share & Access Control (Owner / Admin Only)</h2>
+              {activeShares.length > 0 && (
+                <button type="button" className="btn btn-danger btn-sm" onClick={handleRevokeAll}>
+                  Revoke All Access ({activeShares.length})
+                </button>
+              )}
+            </div>
 
             <form
               onSubmit={handleGrantShare}
@@ -174,7 +210,7 @@ export default function DocumentDetailPage() {
                 required
                 value={shareEmail}
                 onChange={(e) => setShareEmail(e.target.value)}
-                style={{ flex: '2 1 240px' }}
+                style={{ flex: '2 1 220px' }}
               />
               <select
                 className="select"
@@ -184,6 +220,17 @@ export default function DocumentDetailPage() {
               >
                 <option value="view">View only</option>
                 <option value="download">View & Download</option>
+              </select>
+              <select
+                className="select"
+                value={expiresInHours}
+                onChange={(e) => setExpiresInHours(e.target.value)}
+                style={{ flex: '1 1 150px' }}
+              >
+                <option value="">No expiry</option>
+                <option value="1">Expires in 1 hour</option>
+                <option value="24">Expires in 24 hours</option>
+                <option value="168">Expires in 7 days</option>
               </select>
               <button type="submit" className="btn btn-primary" disabled={sharing}>
                 {sharing ? 'Granting…' : 'Grant Access'}
@@ -203,6 +250,7 @@ export default function DocumentDetailPage() {
                       <th>Recipient</th>
                       <th>Permission</th>
                       <th>Granted</th>
+                      <th>Expires</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -223,6 +271,7 @@ export default function DocumentDetailPage() {
                           </span>
                         </td>
                         <td>{formatDateTime(s.createdAt)}</td>
+                        <td>{s.expiresAt ? formatDateTime(s.expiresAt) : 'Never'}</td>
                         <td>
                           <div className="row-actions">
                             <button
@@ -248,10 +297,10 @@ export default function DocumentDetailPage() {
               </div>
             )}
 
-            {revokedShares.length > 0 && (
+            {inactiveShares.length > 0 && (
               <div style={{ marginTop: 18 }}>
                 <h3 style={{ fontSize: '0.96rem', marginBottom: 8 }}>
-                  Revoked History ({revokedShares.length})
+                  Revoked / Expired History ({inactiveShares.length})
                 </h3>
                 <div className="table-wrap">
                   <table>
@@ -259,17 +308,23 @@ export default function DocumentDetailPage() {
                       <tr>
                         <th>Recipient</th>
                         <th>Prior Level</th>
-                        <th>Revoked At</th>
+                        <th>Status</th>
+                        <th>Ended At</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {revokedShares.map((s) => (
+                      {inactiveShares.map((s) => (
                         <tr key={s.id}>
                           <td>{s.sharedWith?.email}</td>
                           <td>
                             <span className="badge badge-neutral">{s.permission}</span>
                           </td>
-                          <td>{formatDateTime(s.revokedAt)}</td>
+                          <td>
+                            <span className="badge badge-danger">
+                              {s.revokedAt ? 'Revoked' : 'Expired'}
+                            </span>
+                          </td>
+                          <td>{formatDateTime(s.revokedAt || s.expiresAt)}</td>
                         </tr>
                       ))}
                     </tbody>

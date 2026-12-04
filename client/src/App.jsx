@@ -7,6 +7,37 @@ import DashboardPage from './pages/DashboardPage.jsx';
 import DocumentDetailPage from './pages/DocumentDetailPage.jsx';
 import SharedTokenPage from './pages/SharedTokenPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
+import AdminPage from './pages/AdminPage.jsx';
+
+function FlashBanner() {
+  const { flash, clearFlash } = useAuth();
+  if (!flash) return null;
+
+  const alertClass =
+    flash.type === 'error'
+      ? 'alert-error'
+      : flash.type === 'info'
+        ? 'alert-info'
+        : 'alert-success';
+
+  return (
+    <div
+      className={`alert ${alertClass}`}
+      role="status"
+      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+    >
+      <span>{flash.message}</span>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={clearFlash}
+        aria-label="Dismiss notification"
+      >
+        Dismiss
+      </button>
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -39,6 +70,7 @@ export default function App() {
       <BrowserRouter>
         <Navbar />
         <main className="container">
+          <FlashBanner />
           <Routes>
             <Route
               path="/login"
@@ -85,6 +117,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <AuditPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin"
+              element={
+                <ProtectedRoute>
+                  <AdminPage />
                 </ProtectedRoute>
               }
             />
