@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import DocumentViewer from '../components/DocumentViewer.jsx';
 import AuditTable from '../components/AuditTable.jsx';
 
 export default function DocumentDetailPage() {
   const { uuid } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [docData, setDocData] = useState(null);
   const [shares, setShares] = useState([]);
@@ -20,11 +22,15 @@ export default function DocumentDetailPage() {
   const [expiresInHours, setExpiresInHours] = useState('');
   const [sharing, setSharing] = useState(false);
 
+  const [renameValue, setRenameValue] = useState('');
+  const [renaming, setRenaming] = useState(false);
+
   async function loadAll() {
     setError('');
     try {
       const meta = await apiRequest(`/api/documents/${uuid}`);
       setDocData(meta);
+      setRenameValue(meta.document.originalName);
 
       if (meta.access.canManage) {
         const [sharesRes, auditRes] = await Promise.all([
@@ -44,6 +50,25 @@ export default function DocumentDetailPage() {
   useEffect(() => {
     loadAll();
   }, [uuid]);
+
+  async function handleRename(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setRenaming(true);
+    try {
+      const res = await apiRequest(`/api/documents/${uuid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ originalName: renameValue }),
+      });
+      setNotice(`Document renamed to "${res.document.originalName}".`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Rename failed.');
+    } finally {
+      setRenaming(false);
+    }
+  }
 
   async function handleGrantShare(e) {
     e.preventDefault();
@@ -134,6 +159,7 @@ export default function DocumentDetailPage() {
   }
 
   const { document: doc, access } = docData;
+  const canEditMetadata = access.canManage && (user?.role === 'editor' || user?.role === 'admin');
   const now = Date.now();
   const activeShares = shares.filter(
     (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > now)
@@ -175,6 +201,25 @@ export default function DocumentDetailPage() {
           {formatBytes(doc.sizeBytes)} · Type: <code>{doc.mimeType}</code> · Uploaded:{' '}
           {formatDateTime(doc.createdAt)}
         </div>
+
+        {canEditMetadata && (
+          <form
+            onSubmit={handleRename}
+            style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}
+          >
+            <input
+              type="text"
+              className="input"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              required
+              style={{ flex: '1 1 240px', maxWidth: 380 }}
+            />
+            <button type="submit" className="btn btn-secondary btn-sm" disabled={renaming}>
+              {renaming ? 'Saving…' : 'Rename Document (Editor/Admin)'}
+            </button>
+          </form>
+        )}
       </div>
 
       {access.canView && (

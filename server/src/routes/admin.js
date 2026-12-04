@@ -1,12 +1,14 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
-import { verifyAuditChain } from '../services/auditService.js';
+import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
+import { verifyAuditChain, recordAudit } from '../services/auditService.js';
 
 const router = express.Router();
+const ALLOWED_ROLES = new Set(['user', 'viewer', 'editor', 'admin']);
 
 router.use(requireAuth, requireAdmin);
 
@@ -67,6 +69,52 @@ router.get('/overview', async (_req, res, next) => {
           : { name: 'Unknown', email: '' },
         activeShareCount: shareCountMap.get(String(d._id)) || 0,
       })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/users/:userId/role', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    const role = req.body?.role;
+
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (!ALLOWED_ROLES.has(role)) {
+      return res.status(400).json({ error: 'Role must be user, viewer, editor, or admin.' });
+    }
+    if (req.user._id.equals(userId)) {
+      return res.status(400).json({ error: 'You cannot change your own admin role.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const previousRole = targetUser.role;
+    targetUser.role = role;
+    await targetUser.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'ROLE_CHANGE',
+      targetUser,
+      details: `Role changed from ${previousRole} to ${role}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      user: {
+        id: targetUser._id,
+        name: targetUser.name,
+        email: targetUser.email,
+        role: targetUser.role,
+      },
     });
   } catch (err) {
     return next(err);

@@ -487,4 +487,153 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     const viewRes = await adminAgent.get(`/api/documents/${docUuid}/view`);
     assert.equal(viewRes.status, 403);
   });
+
+  it('enforces admin, editor, viewer, and user role boundaries server-side', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    await User.create({
+      name: 'Admin',
+      email: 'admin@example.com',
+      passwordHash,
+      role: 'admin',
+    });
+
+    const { agent: alice, user: aliceUser } = await registerAndAgent({
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    const { agent: bob, user: bobUser } = await registerAndAgent({
+      name: 'Bob',
+      email: 'bob@example.com',
+    });
+    const { agent: charlie, user: charlieUser } = await registerAndAgent({
+      name: 'Charlie',
+      email: 'charlie@example.com',
+    });
+
+    const adminAgent = request.agent(app);
+    await adminAgent.post('/api/auth/login').send({
+      email: 'admin@example.com',
+      password: 'AdminPass123!',
+    });
+
+    // Ordinary user cannot assign roles
+    const nonAdminRoleTry = await alice
+      .patch(`/api/admin/users/${bobUser.id}/role`)
+      .send({ role: 'admin' });
+    assert.equal(nonAdminRoleTry.status, 403);
+
+    // Admin sets Bob -> viewer, Charlie -> editor
+    assert.equal(
+      (await adminAgent.patch(`/api/admin/users/${bobUser.id}/role`).send({ role: 'viewer' }))
+        .status,
+      200
+    );
+    assert.equal(
+      (await adminAgent.patch(`/api/admin/users/${charlieUser.id}/role`).send({ role: 'editor' }))
+        .status,
+      200
+    );
+
+    // Viewer (Bob) is blocked from uploading documents
+    const viewerUpload = await bob
+      .post('/api/documents')
+      .attach('file', Buffer.from('Blocked'), 'blocked.txt');
+    assert.equal(viewerUpload.status, 403);
+
+    // User (Alice) can upload, but cannot rename without editor/admin role
+    const aliceUpload = await alice
+      .post('/api/documents')
+      .attach('file', Buffer.from('Alice doc'), 'alice.txt');
+    assert.equal(aliceUpload.status, 201);
+    const aliceRename = await alice
+      .patch(`/api/documents/${aliceUpload.body.document.uuid}`)
+      .send({ originalName: 'renamed.txt' });
+    assert.equal(aliceRename.status, 403);
+
+    // Editor (Charlie) can upload & rename his own doc, but CANNOT rename Alice's doc (G4)
+    const charlieUpload = await charlie
+      .post('/api/documents')
+      .attach('file', Buffer.from('Charlie doc'), 'draft.txt');
+    assert.equal(charlieUpload.status, 201);
+    const charlieRenameOwn = await charlie
+      .patch(`/api/documents/${charlieUpload.body.document.uuid}`)
+      .send({ originalName: 'final.txt' });
+    assert.equal(charlieRenameOwn.status, 200);
+    assert.equal(charlieRenameOwn.body.document.originalName, 'final.txt');
+
+    const charlieRenameAlice = await charlie
+      .patch(`/api/documents/${aliceUpload.body.document.uuid}`)
+      .send({ originalName: 'hijacked.txt' });
+    assert.equal(charlieRenameAlice.status, 403);
+
+    // Viewer (Bob) CAN still view documents explicitly shared with him
+    await alice.post(`/api/shares/documents/${aliceUpload.body.document.uuid}`).send({
+      email: 'bob@example.com',
+      permission: 'view',
+    });
+    assert.equal(
+      (await bob.get(`/api/documents/${aliceUpload.body.document.uuid}/view`)).status,
+      200
+    );
+    assert.equal(aliceUser.role, 'user');
+  });
+
+  it('supports zero-leak access requests and owner-only approval/denial', async () => {
+    const { agent: alice } = await registerAndAgent({
+      name: 'Alice',
+      email: 'alice@example.com',
+    });
+    const { agent: bob } = await registerAndAgent({
+      name: 'Bob',
+      email: 'bob@example.com',
+    });
+    const { agent: charlie } = await registerAndAgent({
+      name: 'Charlie',
+      email: 'charlie@example.com',
+    });
+
+    const uploadRes = await alice
+      .post('/api/documents')
+      .attach('file', Buffer.from('Requested payload'), 'proposal.txt');
+    const docUuid = uploadRes.body.document.uuid;
+
+    // Submitting for real vs nonexistent UUID returns identical 202 (no UUID enumeration)
+    const realReq = await bob.post('/api/requests').send({
+      documentUuid: docUuid,
+      requestedPermission: 'download',
+      reason: 'Need for audit review',
+    });
+    const fakeReq = await bob.post('/api/requests').send({
+      documentUuid: '00000000-0000-4000-8000-000000000000',
+      requestedPermission: 'view',
+    });
+    assert.equal(realReq.status, 202);
+    assert.equal(fakeReq.status, 202);
+    assert.equal(realReq.body.message, fakeReq.body.message);
+
+    // Outgoing request does not leak documentName
+    const bobReqs = await bob.get('/api/requests');
+    assert.equal(bobReqs.body.outgoing.length, 1);
+    assert.equal(bobReqs.body.outgoing[0].documentName, undefined);
+
+    // Alice sees incoming request; non-owner Charlie cannot decide it (G4)
+    const aliceReqs = await alice.get('/api/requests');
+    assert.equal(aliceReqs.body.incoming.length, 1);
+    const requestId = aliceReqs.body.incoming[0].id;
+
+    const charlieDecide = await charlie
+      .post(`/api/requests/${requestId}/decide`)
+      .send({ decision: 'approve' });
+    assert.equal(charlieDecide.status, 403);
+
+    // Alice approves with downgraded 'view' permission -> Bob can view, cannot download (G3)
+    const aliceApprove = await alice
+      .post(`/api/requests/${requestId}/decide`)
+      .send({ decision: 'approve', permission: 'view' });
+    assert.equal(aliceApprove.status, 200);
+
+    assert.equal((await bob.get(`/api/documents/${docUuid}/view`)).status, 200);
+    assert.equal((await bob.get(`/api/documents/${docUuid}/download`)).status, 403);
+  });
 });

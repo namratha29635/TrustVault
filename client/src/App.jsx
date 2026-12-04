@@ -1,9 +1,12 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import Navbar from './components/Navbar.jsx';
+import Sidebar from './components/Sidebar.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
+import SharedWithMePage from './pages/SharedWithMePage.jsx';
+import AccessRequestsPage from './pages/AccessRequestsPage.jsx';
 import DocumentDetailPage from './pages/DocumentDetailPage.jsx';
 import SharedTokenPage from './pages/SharedTokenPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
@@ -64,10 +67,12 @@ function GuestOnlyRoute({ children }) {
   return children;
 }
 
-export default function App() {
-  return (
-    <AuthProvider>
-      <BrowserRouter>
+function AppShell() {
+  const { user } = useAuth();
+
+  if (!user) {
+    return (
+      <>
         <Navbar />
         <main className="container">
           <FlashBanner />
@@ -89,48 +94,44 @@ export default function App() {
               }
             />
             <Route
-              path="/"
+              path="*"
               element={
                 <ProtectedRoute>
                   <DashboardPage />
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/documents/:uuid"
-              element={
-                <ProtectedRoute>
-                  <DocumentDetailPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/shared/:token"
-              element={
-                <ProtectedRoute>
-                  <SharedTokenPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/audit"
-              element={
-                <ProtectedRoute>
-                  <AuditPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <ProtectedRoute>
-                  <AdminPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
+      </>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <Sidebar />
+      <main className="main-workspace">
+        <FlashBanner />
+        <Routes>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/shared" element={<SharedWithMePage />} />
+          <Route path="/requests" element={<AccessRequestsPage />} />
+          <Route path="/documents/:uuid" element={<DocumentDetailPage />} />
+          <Route path="/shared/:token" element={<SharedTokenPage />} />
+          <Route path="/audit" element={<AuditPage />} />
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <AppShell />
       </BrowserRouter>
     </AuthProvider>
   );

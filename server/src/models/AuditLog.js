@@ -5,11 +5,16 @@ export const AUDIT_ACTIONS = Object.freeze([
   'LOGIN',
   'LOGOUT',
   'UPLOAD',
+  'UPDATE_DOCUMENT',
   'SHARE',
   'REVOKE',
   'VIEW',
   'DOWNLOAD',
   'DELETE',
+  'ACCESS_REQUEST',
+  'ACCESS_APPROVED',
+  'ACCESS_DENIED_REQUEST',
+  'ROLE_CHANGE',
   'ACCESS_DENIED',
 ]);
 

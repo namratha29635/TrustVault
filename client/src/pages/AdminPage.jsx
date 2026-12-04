@@ -37,6 +37,20 @@ export default function AdminPage() {
     }
   }
 
+  async function handleRoleChange(userId, email, nextRole) {
+    setError('');
+    try {
+      await apiRequest(`/api/admin/users/${userId}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: nextRole }),
+      });
+      showFlash(`Updated ${email} role to ${nextRole.toUpperCase()}.`, 'success');
+      await loadOverview();
+    } catch (err) {
+      setError(err.message || 'Role update failed.');
+    }
+  }
+
   async function handleDeleteDoc(uuid, name) {
     if (!window.confirm(`Permanently delete "${name}"?`)) return;
     try {
@@ -75,8 +89,8 @@ export default function AdminPage() {
               <div>
                 <h1 className="card-title">Admin Governance Console</h1>
                 <div className="muted">
-                  System-wide oversight (G4). Admins can govern shares, delete documents, and
-                  inspect audit trails without bypassing private document content.
+                  System-wide oversight (G4). Admins can govern roles, shares, delete documents,
+                  and inspect audit trails without bypassing private document content.
                 </div>
               </div>
               <button type="button" className="btn btn-secondary" onClick={loadOverview}>
@@ -137,7 +151,7 @@ export default function AdminPage() {
 
           <div className="card">
             <h2 className="card-title" style={{ marginBottom: 12 }}>
-              Users Directory ({overview.users.length})
+              Users & Role Assignment ({overview.users.length})
             </h2>
             <div className="table-wrap">
               <table>
@@ -146,6 +160,7 @@ export default function AdminPage() {
                     <th>Name</th>
                     <th>Email</th>
                     <th>Role</th>
+                    <th>Assign Role</th>
                     <th>Owned Docs</th>
                     <th>Joined</th>
                   </tr>
@@ -158,11 +173,34 @@ export default function AdminPage() {
                       <td>
                         <span
                           className={`badge ${
-                            u.role === 'admin' ? 'badge-warn' : 'badge-neutral'
+                            u.role === 'admin'
+                              ? 'badge-warn'
+                              : u.role === 'editor'
+                                ? 'badge-info'
+                                : u.role === 'viewer'
+                                  ? 'badge-danger'
+                                  : 'badge-success'
                           }`}
                         >
                           {u.role}
                         </span>
+                      </td>
+                      <td>
+                        {u.id === user.id ? (
+                          <span className="muted">Current Admin</span>
+                        ) : (
+                          <select
+                            className="select"
+                            value={u.role}
+                            onChange={(e) => handleRoleChange(u.id, u.email, e.target.value)}
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: '0.84rem' }}
+                          >
+                            <option value="user">user</option>
+                            <option value="editor">editor</option>
+                            <option value="viewer">viewer</option>
+                            <option value="admin">admin</option>
+                          </select>
+                        )}
                       </td>
                       <td>{u.documentCount}</td>
                       <td>{formatDateTime(u.createdAt)}</td>

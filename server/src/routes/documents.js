@@ -28,7 +28,20 @@ function getUploader() {
   });
 }
 
-router.post('/', requireAuth, (req, res, next) => {
+router.post('/', requireAuth, async (req, res, next) => {
+  if (req.user.role === 'viewer') {
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'ACCESS_DENIED',
+      details: 'Upload blocked: viewer role is read-only',
+      ipAddress: getClientIp(req),
+    });
+    return res
+      .status(403)
+      .json({ error: 'Viewer accounts are read-only and cannot upload documents.' });
+  }
+
   const upload = getUploader().single('file');
   upload(req, res, async (uploadErr) => {
     if (uploadErr) return next(uploadErr);
@@ -337,6 +350,71 @@ router.delete('/:uuid', requireAuth, async (req, res, next) => {
     });
 
     return res.status(200).json({ deleted: true, uuid: doc.uuid });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/:uuid', requireAuth, async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    if (!canManageDocument(req.user, doc)) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ACCESS_DENIED',
+        document: doc,
+        details: 'Unauthorized attempt to edit document metadata',
+        ipAddress: getClientIp(req),
+      });
+      return res.status(403).json({ error: 'Only the document owner or admin can edit it.' });
+    }
+
+    if (req.user.role !== 'editor' && req.user.role !== 'admin') {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ACCESS_DENIED',
+        document: doc,
+        details: `Metadata edit blocked for role '${req.user.role}'`,
+        ipAddress: getClientIp(req),
+      });
+      return res
+        .status(403)
+        .json({ error: 'Editor or Admin role is required to rename or edit document metadata.' });
+    }
+
+    const rawName = typeof req.body?.originalName === 'string' ? req.body.originalName.trim() : '';
+    if (!rawName || rawName.length > 255) {
+      return res.status(400).json({ error: 'A valid document name (1-255 chars) is required.' });
+    }
+
+    const previousName = doc.originalName;
+    doc.originalName = sanitizeFilename(rawName);
+    await doc.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'UPDATE_DOCUMENT',
+      document: doc,
+      details: `Renamed from "${previousName}" to "${doc.originalName}"`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      document: {
+        uuid: doc.uuid,
+        originalName: doc.originalName,
+        mimeType: doc.mimeType,
+        sizeBytes: doc.sizeBytes,
+        createdAt: doc.createdAt,
+      },
+    });
   } catch (err) {
     return next(err);
   }
