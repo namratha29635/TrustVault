@@ -116,6 +116,10 @@ export default function RegisterPage() {
                 value={adminInviteCode}
                 onChange={(e) => setAdminInviteCode(e.target.value)}
               />
+              <div className="muted" style={{ marginTop: 4, fontSize: '0.78rem' }}>
+                Restricted role: requires the server-configured invite code or an invitation link
+                from an existing Administrator.
+              </div>
             </div>
           )}
 
