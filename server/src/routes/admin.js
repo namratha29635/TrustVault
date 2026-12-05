@@ -1,75 +1,443 @@
+import crypto from 'node:crypto';
 import express from 'express';
+import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
+import { Project } from '../models/Project.js';
+import { SecurityEvent } from '../models/SecurityEvent.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
+import { findDocumentByUuid } from '../services/authzService.js';
 import { verifyAuditChain, recordAudit } from '../services/auditService.js';
 import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
-const ALLOWED_ROLES = new Set(['user', 'viewer', 'editor', 'admin']);
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_ROLES = new Set(['user', 'viewer', 'editor', 'manager', 'admin']);
+const ALLOWED_STATUSES = new Set(['active', 'suspended', 'deactivated']);
 
 router.use(requireAuth, requireAdmin);
+
+async function syncUserProjectAssignments(user, projectAssignments) {
+  if (!Array.isArray(projectAssignments)) return;
+  const targetRole =
+    user.role === 'manager' ? 'manager' : user.role === 'viewer' ? 'viewer' : 'editor';
+
+  const selectedUuids = new Set(projectAssignments.filter((u) => typeof u === 'string'));
+  const allProjects = await Project.find({});
+
+  for (const proj of allProjects) {
+    const idx = proj.members.findIndex((m) => String(m.userId) === String(user._id));
+    if (selectedUuids.has(proj.uuid)) {
+      if (idx === -1) {
+        proj.members.push({ userId: user._id, projectRole: targetRole });
+        await proj.save();
+      }
+    } else if (idx >= 0) {
+      proj.members.splice(idx, 1);
+      await proj.save();
+    }
+  }
+}
 
 router.get('/overview', async (_req, res, next) => {
   try {
     const now = new Date();
 
-    const [users, docs, activeSharesAgg, docCountsAgg, deniedCount, verification] =
-      await Promise.all([
-        User.find({}).sort({ createdAt: -1 }).select('name email role createdAt').lean(),
-        Document.find({})
-          .sort({ createdAt: -1 })
-          .populate('ownerId', 'name email')
-          .lean(),
-        DocumentShare.aggregate([
-          {
-            $match: {
-              revokedAt: null,
-              $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-            },
+    const [
+      users,
+      docs,
+      projects,
+      activeSharesAgg,
+      docCountsAgg,
+      deniedCount,
+      recentSecurityEvents,
+      recentActivity,
+      verification,
+    ] = await Promise.all([
+      User.find({}).sort({ createdAt: -1 }).select('name email role status createdAt').lean(),
+      Document.find({})
+        .sort({ createdAt: -1 })
+        .populate('ownerId', 'name email')
+        .populate('projectId', 'uuid name')
+        .lean(),
+      Project.find({}).sort({ createdAt: -1 }).lean(),
+      DocumentShare.aggregate([
+        {
+          $match: {
+            revokedAt: null,
+            $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
           },
-          { $group: { _id: '$documentId', count: { $sum: 1 } } },
-        ]),
-        Document.aggregate([{ $group: { _id: '$ownerId', count: { $sum: 1 } } }]),
-        AuditLog.countDocuments({ action: 'ACCESS_DENIED' }),
-        verifyAuditChain(),
-      ]);
+        },
+        { $group: { _id: '$documentId', count: { $sum: 1 } } },
+      ]),
+      Document.aggregate([{ $group: { _id: '$ownerId', count: { $sum: 1 } } }]),
+      AuditLog.countDocuments({ action: 'ACCESS_DENIED' }),
+      SecurityEvent.find({}).sort({ timestamp: -1 }).limit(10).lean(),
+      AuditLog.find({}).sort({ sequence: -1 }).limit(12).lean(),
+      verifyAuditChain(),
+    ]);
 
     const shareCountMap = new Map(activeSharesAgg.map((s) => [String(s._id), s.count]));
     const docCountMap = new Map(docCountsAgg.map((d) => [String(d._id), d.count]));
-
     const totalActiveShares = activeSharesAgg.reduce((sum, s) => sum + s.count, 0);
+
+    const activeUsers = users.filter((u) => (u.status || 'active') === 'active').length;
+    const suspendedUsers = users.filter((u) => u.status === 'suspended').length;
+    const deactivatedUsers = users.filter((u) => u.status === 'deactivated').length;
+
+    const userProjectMap = new Map();
+    for (const proj of projects) {
+      for (const m of proj.members || []) {
+        const uid = String(m.userId);
+        if (!userProjectMap.has(uid)) userProjectMap.set(uid, []);
+        userProjectMap.get(uid).push({
+          uuid: proj.uuid,
+          name: proj.name,
+          projectRole: m.projectRole,
+        });
+      }
+    }
 
     return res.status(200).json({
       stats: {
         totalUsers: users.length,
+        activeUsers,
+        suspendedUsers,
+        deactivatedUsers,
+        totalProjects: projects.length,
         totalDocuments: docs.length,
         activeShares: totalActiveShares,
         deniedAttempts: deniedCount,
+        unreviewedSecurityEvents: recentSecurityEvents.filter((e) => !e.reviewed).length,
       },
       verification,
+      recentSecurityEvents,
+      recentActivity,
       users: users.map((u) => ({
         id: u._id,
         name: u.name,
         email: u.email,
         role: u.role,
+        status: u.status || 'active',
         createdAt: u.createdAt,
         documentCount: docCountMap.get(String(u._id)) || 0,
+        assignedProjects: userProjectMap.get(String(u._id)) || [],
       })),
       documents: docs.map((d) => ({
         uuid: d.uuid,
         originalName: d.originalName,
         mimeType: d.mimeType,
         sizeBytes: d.sizeBytes,
+        folder: d.folder || '/',
+        currentVersion: d.currentVersion || 1,
         createdAt: d.createdAt,
+        project: d.projectId ? { uuid: d.projectId.uuid, name: d.projectId.name } : null,
         owner: d.ownerId
           ? { name: d.ownerId.name, email: d.ownerId.email }
           : { name: 'Unknown', email: '' },
         activeShareCount: shareCountMap.get(String(d._id)) || 0,
       })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Paginated, searchable, filterable Users Management list
+router.get('/users', async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const role = typeof req.query.role === 'string' ? req.query.role.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(String(req.query.limit || '10'), 10) || 10));
+
+    const filter = {};
+    if (q) {
+      const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: regex }, { email: regex }];
+    }
+    if (role && ALLOWED_ROLES.has(role)) {
+      filter.role = role;
+    }
+    if (status && ALLOWED_STATUSES.has(status)) {
+      filter.status = status;
+    }
+
+    const [total, users, projects, docCountsAgg] = await Promise.all([
+      User.countDocuments(filter),
+      User.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .select('name email role status createdAt')
+        .lean(),
+      Project.find({}).select('uuid name members').lean(),
+      Document.aggregate([{ $group: { _id: '$ownerId', count: { $sum: 1 } } }]),
+    ]);
+
+    const docCountMap = new Map(docCountsAgg.map((d) => [String(d._id), d.count]));
+    const userProjectMap = new Map();
+    for (const proj of projects) {
+      for (const m of proj.members || []) {
+        const uid = String(m.userId);
+        if (!userProjectMap.has(uid)) userProjectMap.set(uid, []);
+        userProjectMap.get(uid).push({
+          uuid: proj.uuid,
+          name: proj.name,
+          projectRole: m.projectRole,
+        });
+      }
+    }
+
+    return res.status(200).json({
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      users: users.map((u) => ({
+        id: u._id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        status: u.status || 'active',
+        createdAt: u.createdAt,
+        documentCount: docCountMap.get(String(u._id)) || 0,
+        assignedProjects: userProjectMap.get(String(u._id)) || [],
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin creates a new user (with direct password or secure invitation setup token)
+router.post('/users', async (req, res, next) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const role = typeof req.body?.role === 'string' ? req.body.role.trim().toLowerCase() : 'viewer';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const sendInvite = Boolean(req.body?.sendInvite) || !password;
+    const projectUuids = Array.isArray(req.body?.projectUuids) ? req.body.projectUuids : [];
+
+    if (name.length < 2 || name.length > 80) {
+      return res.status(400).json({ error: 'Full name must be between 2 and 80 characters.' });
+    }
+    if (!EMAIL_REGEX.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Please provide a valid corporate email address.' });
+    }
+    if (!ALLOWED_ROLES.has(role)) {
+      return res.status(400).json({ error: 'Role must be admin, manager, editor, viewer, or user.' });
+    }
+    if (!sendInvite && (password.length < 8 || password.length > 128)) {
+      return res
+        .status(400)
+        .json({ error: 'Password must be between 8 and 128 characters (or choose invitation link).' });
+    }
+
+    const existing = await User.findOne({ email });
+    if (existing) {
+      return res.status(409).json({ error: 'A user with this email already exists.' });
+    }
+
+    const rawSecret = sendInvite ? crypto.randomBytes(32).toString('hex') : password;
+    const passwordHash = await bcrypt.hash(rawSecret, 12);
+    const inviteToken = sendInvite ? crypto.randomBytes(32).toString('hex') : null;
+    const inviteExpiresAt = sendInvite ? new Date(Date.now() + 48 * 60 * 60 * 1000) : null;
+
+    const created = await User.create({
+      name,
+      email,
+      passwordHash,
+      role,
+      status: 'active',
+      inviteToken,
+      inviteExpiresAt,
+    });
+
+    await syncUserProjectAssignments(created, projectUuids);
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'USER_CREATED',
+      targetUser: created,
+      details: `Admin created ${created.email} with role ${role}${sendInvite ? ' (invite link)' : ''}`,
+      ipAddress: getClientIp(req),
+    });
+
+    const invitePath = inviteToken ? `/setup-password?token=${inviteToken}` : null;
+    await notifyUser({
+      userId: created._id,
+      email: created.email,
+      type: 'WELCOME',
+      title: `Your TrustVault ${role.toUpperCase()} account is ready`,
+      message: invitePath
+        ? `An administrator created your TrustVault account (${role}). Set your password via: ${invitePath}`
+        : `An administrator created your TrustVault account with the "${role}" role.`,
+    });
+
+    return res.status(201).json({
+      message: `User ${created.email} created successfully.`,
+      invitePath,
+      user: {
+        id: created._id,
+        name: created.name,
+        email: created.email,
+        role: created.role,
+        status: created.status,
+        createdAt: created.createdAt,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get('/users/:userId', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    const target = await User.findById(req.params.userId).select('name email role status createdAt').lean();
+    if (!target) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const [projects, logs] = await Promise.all([
+      Project.find({ 'members.userId': target._id }).select('uuid name members status').lean(),
+      AuditLog.find({ actorId: target._id }).sort({ sequence: -1 }).limit(30).lean(),
+    ]);
+
+    return res.status(200).json({
+      user: {
+        id: target._id,
+        name: target.name,
+        email: target.email,
+        role: target.role,
+        status: target.status || 'active',
+        createdAt: target.createdAt,
+        assignedProjects: projects.map((p) => ({
+          uuid: p.uuid,
+          name: p.name,
+          status: p.status,
+          projectRole:
+            p.members.find((m) => String(m.userId) === String(target._id))?.projectRole || 'viewer',
+        })),
+      },
+      recentActivity: logs,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Edit user profile, role, status, and project assignments
+router.patch('/users/:userId', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const { name, email, role, status, projectUuids } = req.body || {};
+
+    if (typeof name === 'string') {
+      const cleaned = name.trim();
+      if (cleaned.length < 2 || cleaned.length > 80) {
+        return res.status(400).json({ error: 'Name must be between 2 and 80 characters.' });
+      }
+      targetUser.name = cleaned;
+    }
+
+    if (typeof email === 'string') {
+      const cleanedEmail = email.trim().toLowerCase();
+      if (!EMAIL_REGEX.test(cleanedEmail)) {
+        return res.status(400).json({ error: 'Invalid email address.' });
+      }
+      if (cleanedEmail !== targetUser.email) {
+        const dup = await User.findOne({ email: cleanedEmail });
+        if (dup) return res.status(409).json({ error: 'Email is already in use.' });
+        targetUser.email = cleanedEmail;
+      }
+    }
+
+    const prevRole = targetUser.role;
+    if (typeof role === 'string') {
+      if (!ALLOWED_ROLES.has(role)) {
+        return res.status(400).json({ error: 'Invalid role.' });
+      }
+      if (req.user._id.equals(userId) && role !== 'admin') {
+        return res.status(400).json({ error: 'You cannot demote your own admin account.' });
+      }
+      targetUser.role = role;
+    }
+
+    const prevStatus = targetUser.status || 'active';
+    if (typeof status === 'string') {
+      if (!ALLOWED_STATUSES.has(status)) {
+        return res.status(400).json({ error: 'Status must be active, suspended, or deactivated.' });
+      }
+      if (req.user._id.equals(userId) && status !== 'active') {
+        return res.status(400).json({ error: 'You cannot suspend or deactivate your own account.' });
+      }
+      targetUser.status = status;
+    }
+
+    await targetUser.save();
+
+    if (Array.isArray(projectUuids)) {
+      await syncUserProjectAssignments(targetUser, projectUuids);
+    }
+
+    if (prevRole !== targetUser.role) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ROLE_CHANGE',
+        targetUser,
+        details: `Role changed from ${prevRole} to ${targetUser.role}`,
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    if (prevStatus !== targetUser.status) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'USER_STATUS_CHANGE',
+        targetUser,
+        details: `Account status changed from ${prevStatus} to ${targetUser.status}`,
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'USER_UPDATED',
+      targetUser,
+      details: `Admin updated profile/assignments for ${targetUser.email}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      user: {
+        id: targetUser._id,
+        name: targetUser.name,
+        email: targetUser.email,
+        role: targetUser.role,
+        status: targetUser.status,
+      },
     });
   } catch (err) {
     return next(err);
@@ -85,7 +453,7 @@ router.patch('/users/:userId/role', async (req, res, next) => {
       return res.status(404).json({ error: 'User not found.' });
     }
     if (!ALLOWED_ROLES.has(role)) {
-      return res.status(400).json({ error: 'Role must be user, viewer, editor, or admin.' });
+      return res.status(400).json({ error: 'Role must be user, viewer, editor, manager, or admin.' });
     }
     if (req.user._id.equals(userId)) {
       return res.status(400).json({ error: 'You cannot change your own admin role.' });
@@ -123,8 +491,353 @@ router.patch('/users/:userId/role', async (req, res, next) => {
         name: targetUser.name,
         email: targetUser.email,
         role: targetUser.role,
+        status: targetUser.status || 'active',
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/users/:userId/status', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    const status = req.body?.status;
+
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (!ALLOWED_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Status must be active, suspended, or deactivated.' });
+    }
+    if (req.user._id.equals(userId)) {
+      return res.status(400).json({ error: 'You cannot suspend or deactivate your own account.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const previousStatus = targetUser.status || 'active';
+    targetUser.status = status;
+    await targetUser.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'USER_STATUS_CHANGE',
+      targetUser,
+      details: `Account status changed from ${previousStatus} to ${status}`,
+      ipAddress: getClientIp(req),
+    });
+
+    await notifyUser({
+      userId: targetUser._id,
+      email: targetUser.email,
+      type: 'ROLE_CHANGED',
+      title: `Account status changed to ${status.toUpperCase()}`,
+      message: `An administrator (${req.user.email}) changed your account status to "${status}".`,
+    });
+
+    return res.status(200).json({
+      user: {
+        id: targetUser._id,
+        name: targetUser.name,
+        email: targetUser.email,
+        role: targetUser.role,
+        status: targetUser.status,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin Document Management view with search, project filter, versions, and activity counts
+router.get('/documents', async (req, res, next) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const projectUuid = typeof req.query.projectUuid === 'string' ? req.query.projectUuid.trim() : '';
+
+    const filter = {};
+    if (q) {
+      const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ originalName: regex }, { uuid: regex }];
+    }
+    if (projectUuid) {
+      const proj = await Project.findOne({ uuid: projectUuid }).select('_id').lean();
+      if (!proj) return res.status(200).json({ documents: [] });
+      filter.projectId = proj._id;
+    }
+
+    const now = new Date();
+    const docs = await Document.find(filter)
+      .sort({ createdAt: -1 })
+      .populate('ownerId', 'name email')
+      .populate('projectId', 'uuid name')
+      .populate('permissionOverrides.userId', 'name email role')
+      .lean();
+
+    const docIds = docs.map((d) => d._id);
+    const docUuids = docs.map((d) => d.uuid);
+
+    const [activeShares, activityCounts] = await Promise.all([
+      DocumentShare.find({
+        documentId: { $in: docIds },
+        revokedAt: null,
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+      })
+        .populate('sharedWithUserId', 'name email')
+        .lean(),
+      AuditLog.aggregate([
+        {
+          $match: {
+            documentUuid: { $in: docUuids },
+            action: { $in: ['UPLOAD', 'UPDATE_DOCUMENT', 'DOCUMENT_VERSION_UPLOAD', 'VIEW', 'DOWNLOAD', 'ACCESS_DENIED'] },
+          },
+        },
+        { $group: { _id: { uuid: '$documentUuid', action: '$action' }, count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const sharesByDoc = new Map();
+    for (const s of activeShares) {
+      const key = String(s.documentId);
+      if (!sharesByDoc.has(key)) sharesByDoc.set(key, []);
+      sharesByDoc.get(key).push({
+        id: s._id,
+        permission: s.permission,
+        expiresAt: s.expiresAt,
+        sharedWith: s.sharedWithUserId
+          ? { name: s.sharedWithUserId.name, email: s.sharedWithUserId.email }
+          : null,
+      });
+    }
+
+    const statsByUuid = new Map();
+    for (const row of activityCounts) {
+      const u = row._id.uuid;
+      if (!statsByUuid.has(u)) {
+        statsByUuid.set(u, { views: 0, downloads: 0, edits: 0, denied: 0 });
+      }
+      const entry = statsByUuid.get(u);
+      if (row._id.action === 'VIEW') entry.views += row.count;
+      else if (row._id.action === 'DOWNLOAD') entry.downloads += row.count;
+      else if (row._id.action === 'UPDATE_DOCUMENT' || row._id.action === 'DOCUMENT_VERSION_UPLOAD') {
+        entry.edits += row.count;
+      } else if (row._id.action === 'ACCESS_DENIED') entry.denied += row.count;
+    }
+
+    return res.status(200).json({
+      documents: docs.map((d) => ({
+        uuid: d.uuid,
+        originalName: d.originalName,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        folder: d.folder || '/',
+        currentVersion: d.currentVersion || 1,
+        versionsCount: Math.max(1, d.versions?.length || 0),
+        createdAt: d.createdAt,
+        owner: d.ownerId
+          ? { id: d.ownerId._id, name: d.ownerId.name, email: d.ownerId.email }
+          : { name: 'Unknown', email: '' },
+        project: d.projectId ? { uuid: d.projectId.uuid, name: d.projectId.name } : null,
+        activeShares: sharesByDoc.get(String(d._id)) || [],
+        permissionOverrides: (d.permissionOverrides || [])
+          .filter((p) => p.userId)
+          .map((p) => ({
+            userId: p.userId._id,
+            email: p.userId.email,
+            name: p.userId.name,
+            view: p.view,
+            upload: p.upload,
+            edit: p.edit,
+            download: p.download,
+            share: p.share,
+            delete: p.delete,
+          })),
+        activity: statsByUuid.get(d.uuid) || { views: 0, downloads: 0, edits: 0, denied: 0 },
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin sets granular permissions on any document for a specific user
+router.put('/permissions/documents/:uuid', async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    const { userId, view, upload, edit, download, share, delete: canDel } = req.body || {};
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ error: 'Valid userId is required.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const entry = {
+      userId: targetUser._id,
+      view: Boolean(view),
+      upload: Boolean(upload),
+      edit: Boolean(edit),
+      download: Boolean(download),
+      share: Boolean(share),
+      delete: Boolean(canDel),
+    };
+
+    const idx = doc.permissionOverrides.findIndex(
+      (p) => String(p.userId) === String(targetUser._id)
+    );
+    if (idx >= 0) doc.permissionOverrides[idx] = entry;
+    else doc.permissionOverrides.push(entry);
+
+    await doc.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'PERMISSION_UPDATED',
+      document: doc,
+      targetUser,
+      details: `Admin configured granular permissions for ${targetUser.email}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({ permissions: entry });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Searchable & filterable Audit Logs for Admin
+router.get('/audit', async (req, res, next) => {
+  try {
+    const userQuery = typeof req.query.user === 'string' ? req.query.user.trim() : '';
+    const action = typeof req.query.action === 'string' ? req.query.action.trim() : '';
+    const fromDate = typeof req.query.fromDate === 'string' ? req.query.fromDate.trim() : '';
+    const toDate = typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const page = Math.max(1, Number.parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(String(req.query.limit || '25'), 10) || 25));
+
+    const filter = {};
+    if (userQuery) {
+      const regex = new RegExp(userQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ actorEmail: regex }, { targetEmail: regex }];
+    }
+    if (action && action !== 'ALL') {
+      filter.action = action;
+    }
+    if (fromDate || toDate) {
+      filter.timestamp = {};
+      if (fromDate) filter.timestamp.$gte = new Date(fromDate);
+      if (toDate) {
+        const end = new Date(toDate);
+        end.setHours(23, 59, 59, 999);
+        filter.timestamp.$lte = end;
+      }
+    }
+    if (q) {
+      const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$and = filter.$and || [];
+      filter.$and.push({
+        $or: [
+          { documentName: regex },
+          { documentUuid: regex },
+          { details: regex },
+          { actorEmail: regex },
+        ],
+      });
+    }
+
+    const [total, logs, verification] = await Promise.all([
+      AuditLog.countDocuments(filter),
+      AuditLog.find(filter)
+        .sort({ sequence: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      verifyAuditChain(),
+    ]);
+
+    return res.status(200).json({
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      logs,
+      verification,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Security Events monitoring & investigation
+router.get('/security-events', async (req, res, next) => {
+  try {
+    const severity = typeof req.query.severity === 'string' ? req.query.severity.trim() : '';
+    const reviewed = typeof req.query.reviewed === 'string' ? req.query.reviewed.trim() : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+
+    const filter = {};
+    if (['Low', 'Medium', 'High'].includes(severity)) {
+      filter.severity = severity;
+    }
+    if (reviewed === 'true') filter.reviewed = true;
+    if (reviewed === 'false') filter.reviewed = false;
+    if (q) {
+      const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ actorEmail: regex }, { details: regex }, { type: regex }];
+    }
+
+    const events = await SecurityEvent.find(filter).sort({ timestamp: -1 }).limit(200).lean();
+    return res.status(200).json({ events });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/security-events/:eventId/review', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.eventId)) {
+      return res.status(404).json({ error: 'Security event not found.' });
+    }
+
+    const event = await SecurityEvent.findById(req.params.eventId);
+    if (!event) {
+      return res.status(404).json({ error: 'Security event not found.' });
+    }
+
+    const note =
+      typeof req.body?.resolutionNote === 'string'
+        ? req.body.resolutionNote.trim().slice(0, 400)
+        : '';
+
+    event.reviewed = true;
+    event.reviewedBy = req.user._id;
+    event.reviewedByEmail = req.user.email;
+    event.reviewedAt = new Date();
+    event.resolutionNote = note || 'Reviewed by administrator';
+    await event.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'SECURITY_EVENT_REVIEWED',
+      details: `Reviewed ${event.type} (${event.severity}): ${event.resolutionNote}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({ event });
   } catch (err) {
     return next(err);
   }

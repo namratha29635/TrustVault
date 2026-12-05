@@ -3,11 +3,13 @@ import multer from 'multer';
 import crypto from 'node:crypto';
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
+import { Project } from '../models/Project.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import {
   findDocumentByUuid,
+  findProjectByUuid,
+  getProjectMemberRole,
   resolveDocumentAccess,
-  canManageDocument,
 } from '../services/authzService.js';
 import {
   sanitizeFilename,
@@ -16,6 +18,7 @@ import {
   deleteFromGridFS,
 } from '../services/storageService.js';
 import { recordAudit } from '../services/auditService.js';
+import { recordAccessViolationSecurityEvent } from '../services/securityEventService.js';
 import { getEnv } from '../config/env.js';
 
 const router = express.Router();
@@ -28,6 +31,12 @@ function getUploader() {
   });
 }
 
+function sanitizeFolder(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '/';
+  const cleaned = raw.trim().replace(/[\\<>:"|?*\0-\x1f]/g, '_').slice(0, 100);
+  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+}
+
 router.post('/', requireAuth, async (req, res, next) => {
   if (req.user.role === 'viewer') {
     await recordAudit({
@@ -36,6 +45,13 @@ router.post('/', requireAuth, async (req, res, next) => {
       action: 'ACCESS_DENIED',
       details: 'Upload blocked: viewer role is read-only',
       ipAddress: getClientIp(req),
+    });
+    await recordAccessViolationSecurityEvent({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      ipAddress: getClientIp(req),
+      baseType: 'PERMISSION_VIOLATION',
+      details: 'Read-only Viewer attempted to upload a document',
     });
     return res
       .status(403)
@@ -51,9 +67,36 @@ router.post('/', requireAuth, async (req, res, next) => {
         return res.status(400).json({ error: 'Please select a file to upload.' });
       }
 
+      let project = null;
+      const projectUuid =
+        typeof req.body?.projectUuid === 'string' ? req.body.projectUuid.trim() : '';
+      if (projectUuid) {
+        project = await findProjectByUuid(projectUuid);
+        if (!project) {
+          return res.status(404).json({ error: 'Target project not found.' });
+        }
+        const memberRole = getProjectMemberRole(project, req.user._id);
+        const canUploadToProject =
+          req.user.role === 'admin' || memberRole === 'manager' || memberRole === 'editor';
+        if (!canUploadToProject) {
+          await recordAccessViolationSecurityEvent({
+            actorId: req.user._id,
+            actorEmail: req.user.email,
+            projectUuid: project.uuid,
+            ipAddress: getClientIp(req),
+            baseType: 'PERMISSION_VIOLATION',
+            details: `Unauthorized upload attempt to project ${project.uuid}`,
+          });
+          return res
+            .status(403)
+            .json({ error: 'You do not have upload permission in this project.' });
+        }
+      }
+
       const docUuid = crypto.randomUUID();
       const safeName = sanitizeFilename(req.file.originalname);
       const mimeType = req.file.mimetype || 'application/octet-stream';
+      const folder = sanitizeFolder(req.body?.folder);
 
       const gridFsFileId = await uploadBufferToGridFS({
         buffer: req.file.buffer,
@@ -62,6 +105,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         metadata: {
           docUuid,
           ownerId: req.user._id.toString(),
+          version: 1,
         },
       });
 
@@ -72,6 +116,22 @@ router.post('/', requireAuth, async (req, res, next) => {
         mimeType,
         sizeBytes: req.file.size,
         gridFsFileId,
+        projectId: project ? project._id : null,
+        folder,
+        currentVersion: 1,
+        versions: [
+          {
+            versionNumber: 1,
+            gridFsFileId,
+            originalName: safeName,
+            mimeType,
+            sizeBytes: req.file.size,
+            uploadedBy: req.user._id,
+            uploadedByEmail: req.user.email,
+            note: 'Initial upload',
+            createdAt: new Date(),
+          },
+        ],
       });
 
       await recordAudit({
@@ -79,6 +139,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         actorEmail: req.user.email,
         action: 'UPLOAD',
         document: doc,
+        projectUuid: project?.uuid || null,
         ipAddress: getClientIp(req),
       });
 
@@ -88,6 +149,9 @@ router.post('/', requireAuth, async (req, res, next) => {
           originalName: doc.originalName,
           mimeType: doc.mimeType,
           sizeBytes: doc.sizeBytes,
+          folder: doc.folder,
+          currentVersion: doc.currentVersion,
+          projectUuid: project?.uuid || null,
           createdAt: doc.createdAt,
         },
       });
@@ -101,6 +165,7 @@ router.get('/mine', requireAuth, async (req, res, next) => {
   try {
     const docs = await Document.find({ ownerId: req.user._id })
       .sort({ createdAt: -1 })
+      .populate('projectId', 'uuid name')
       .lean();
 
     const now = new Date();
@@ -124,6 +189,9 @@ router.get('/mine', requireAuth, async (req, res, next) => {
         originalName: d.originalName,
         mimeType: d.mimeType,
         sizeBytes: d.sizeBytes,
+        folder: d.folder || '/',
+        currentVersion: d.currentVersion || 1,
+        project: d.projectId ? { uuid: d.projectId.uuid, name: d.projectId.name } : null,
         createdAt: d.createdAt,
         activeShareCount: countMap.get(String(d._id)) || 0,
       })),
@@ -153,6 +221,8 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
         originalName: s.documentId.originalName,
         mimeType: s.documentId.mimeType,
         sizeBytes: s.documentId.sizeBytes,
+        folder: s.documentId.folder || '/',
+        currentVersion: s.documentId.currentVersion || 1,
         createdAt: s.documentId.createdAt,
         permission: s.permission,
         shareToken: s.shareToken,
@@ -164,6 +234,51 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
       }));
 
     return res.status(200).json({ documents });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Project documents accessible to the authenticated user (used by Editor/Viewer/Manager portals)
+router.get('/accessible-projects', requireAuth, async (req, res, next) => {
+  try {
+    const projectQuery =
+      req.user.role === 'admin'
+        ? { status: 'active' }
+        : { 'members.userId': req.user._id, status: 'active' };
+    const projects = await Project.find(projectQuery).select('_id uuid name members').lean();
+    const projectIds = projects.map((p) => p._id);
+
+    const docs = await Document.find({ projectId: { $in: projectIds } })
+      .sort({ updatedAt: -1 })
+      .populate('ownerId', 'name email')
+      .populate('projectId', 'uuid name')
+      .lean();
+
+    const enriched = await Promise.all(
+      docs.map(async (d) => {
+        const access = await resolveDocumentAccess(req.user, d);
+        return {
+          uuid: d.uuid,
+          originalName: d.originalName,
+          mimeType: d.mimeType,
+          sizeBytes: d.sizeBytes,
+          folder: d.folder || '/',
+          currentVersion: d.currentVersion || 1,
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+          project: d.projectId ? { uuid: d.projectId.uuid, name: d.projectId.name } : null,
+          owner: d.ownerId
+            ? { name: d.ownerId.name, email: d.ownerId.email }
+            : { name: 'Unknown', email: '' },
+          canDownload: access.canDownload,
+          canEdit: access.canEdit,
+          effectivePermission: access.effectivePermission,
+        };
+      })
+    );
+
+    return res.status(200).json({ documents: enriched });
   } catch (err) {
     return next(err);
   }
@@ -186,10 +301,35 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
         details: 'Unauthorized metadata access attempt',
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        details: `Unauthorized metadata access attempt on "${doc.originalName}"`,
+      });
       return res.status(403).json({ error: 'You do not have access to this document.' });
     }
 
     await doc.populate('ownerId', 'name email');
+    if (doc.projectId) {
+      await doc.populate('projectId', 'uuid name');
+    }
+
+    const versions =
+      doc.versions && doc.versions.length > 0
+        ? doc.versions
+        : [
+            {
+              versionNumber: 1,
+              originalName: doc.originalName,
+              mimeType: doc.mimeType,
+              sizeBytes: doc.sizeBytes,
+              uploadedByEmail: doc.ownerId.email,
+              note: 'Initial upload',
+              createdAt: doc.createdAt,
+            },
+          ];
 
     return res.status(200).json({
       document: {
@@ -197,6 +337,22 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
         originalName: doc.originalName,
         mimeType: doc.mimeType,
         sizeBytes: doc.sizeBytes,
+        folder: doc.folder || '/',
+        currentVersion: doc.currentVersion || 1,
+        project: doc.projectId ? { uuid: doc.projectId.uuid, name: doc.projectId.name } : null,
+        versions: versions
+          .slice()
+          .sort((a, b) => b.versionNumber - a.versionNumber)
+          .map((v) => ({
+            versionNumber: v.versionNumber,
+            originalName: v.originalName,
+            mimeType: v.mimeType,
+            sizeBytes: v.sizeBytes,
+            uploadedByEmail: v.uploadedByEmail,
+            note: v.note,
+            createdAt: v.createdAt,
+          })),
+        comments: (doc.comments || []).slice().reverse(),
         createdAt: doc.createdAt,
         owner: {
           name: doc.ownerId.name,
@@ -207,6 +363,10 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
         isOwner: access.isOwner,
         canView: access.canView,
         canDownload: access.canDownload,
+        canEdit: access.canEdit,
+        canShare: access.canShare,
+        canDelete: access.canDelete,
+        canComment: access.canComment,
         canManage: access.canManage,
         effectivePermission: access.effectivePermission,
       },
@@ -215,6 +375,24 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
     return next(err);
   }
 });
+
+function resolveRequestedVersion(doc, versionQuery) {
+  if (!versionQuery) {
+    return {
+      fileId: doc.gridFsFileId,
+      originalName: doc.originalName,
+      mimeType: doc.mimeType,
+    };
+  }
+  const num = Number.parseInt(String(versionQuery), 10);
+  const found = doc.versions?.find((v) => v.versionNumber === num);
+  if (!found) return null;
+  return {
+    fileId: found.gridFsFileId,
+    originalName: found.originalName,
+    mimeType: found.mimeType,
+  };
+}
 
 router.get('/:uuid/view', requireAuth, async (req, res, next) => {
   try {
@@ -233,7 +411,19 @@ router.get('/:uuid/view', requireAuth, async (req, res, next) => {
         details: 'Unauthorized view attempt',
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        details: `Unauthorized view attempt on "${doc.originalName}"`,
+      });
       return res.status(403).json({ error: 'You do not have permission to view this document.' });
+    }
+
+    const target = resolveRequestedVersion(doc, req.query.version);
+    if (!target) {
+      return res.status(404).json({ error: 'Requested document version not found.' });
     }
 
     await recordAudit({
@@ -246,11 +436,11 @@ router.get('/:uuid/view', requireAuth, async (req, res, next) => {
     });
 
     await streamGridFsToResponse({
-      fileId: doc.gridFsFileId,
+      fileId: target.fileId,
       res,
       disposition: 'inline',
-      filename: doc.originalName,
-      mimeType: doc.mimeType,
+      filename: target.originalName,
+      mimeType: target.mimeType,
     });
   } catch (err) {
     return next(err);
@@ -274,6 +464,13 @@ router.get('/:uuid/download', requireAuth, async (req, res, next) => {
         details: 'Unauthorized download attempt (no share)',
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        details: `Unauthorized download attempt on "${doc.originalName}"`,
+      });
       return res.status(403).json({ error: 'You do not have access to this document.' });
     }
 
@@ -287,9 +484,22 @@ router.get('/:uuid/download', requireAuth, async (req, res, next) => {
         details: 'Download blocked: user only holds view permission',
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        baseType: 'PERMISSION_VIOLATION',
+        details: `View-only user attempted to download "${doc.originalName}"`,
+      });
       return res
         .status(403)
         .json({ error: 'Download denied. You only have view permission for this document.' });
+    }
+
+    const target = resolveRequestedVersion(doc, req.query.version);
+    if (!target) {
+      return res.status(404).json({ error: 'Requested document version not found.' });
     }
 
     await recordAudit({
@@ -302,11 +512,11 @@ router.get('/:uuid/download', requireAuth, async (req, res, next) => {
     });
 
     await streamGridFsToResponse({
-      fileId: doc.gridFsFileId,
+      fileId: target.fileId,
       res,
       disposition: 'attachment',
-      filename: doc.originalName,
-      mimeType: doc.mimeType,
+      filename: target.originalName,
+      mimeType: target.mimeType,
     });
   } catch (err) {
     return next(err);
@@ -320,7 +530,8 @@ router.delete('/:uuid', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    const access = await resolveDocumentAccess(req.user, doc);
+    if (!access.canDelete) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -329,16 +540,34 @@ router.delete('/:uuid', requireAuth, async (req, res, next) => {
         details: 'Unauthorized delete attempt',
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        baseType: 'PERMISSION_VIOLATION',
+        details: `Unauthorized delete attempt on "${doc.originalName}"`,
+      });
       return res.status(403).json({ error: 'Only the document owner or admin can delete it.' });
     }
 
-    // Revoke any active shares immediately before removing document & bytes
     await DocumentShare.updateMany(
       { documentId: doc._id, revokedAt: null },
       { $set: { revokedAt: new Date(), revokedBy: req.user._id } }
     );
 
-    await deleteFromGridFS(doc.gridFsFileId);
+    const fileIds = new Set([String(doc.gridFsFileId)]);
+    for (const v of doc.versions || []) {
+      fileIds.add(String(v.gridFsFileId));
+    }
+    for (const idStr of fileIds) {
+      try {
+        await deleteFromGridFS(doc.versions?.find((v) => String(v.gridFsFileId) === idStr)?.gridFsFileId || doc.gridFsFileId);
+      } catch {
+        // Ignore already-deleted chunk
+      }
+    }
+
     await Document.deleteOne({ _id: doc._id });
 
     await recordAudit({
@@ -362,19 +591,8 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
-      await recordAudit({
-        actorId: req.user._id,
-        actorEmail: req.user.email,
-        action: 'ACCESS_DENIED',
-        document: doc,
-        details: 'Unauthorized attempt to edit document metadata',
-        ipAddress: getClientIp(req),
-      });
-      return res.status(403).json({ error: 'Only the document owner or admin can edit it.' });
-    }
-
-    if (req.user.role !== 'editor' && req.user.role !== 'admin') {
+    const access = await resolveDocumentAccess(req.user, doc);
+    if (!access.canEdit) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -383,18 +601,39 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
         details: `Metadata edit blocked for role '${req.user.role}'`,
         ipAddress: getClientIp(req),
       });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        baseType: 'PERMISSION_VIOLATION',
+        details: `Unauthorized metadata edit attempt on "${doc.originalName}"`,
+      });
       return res
         .status(403)
-        .json({ error: 'Editor or Admin role is required to rename or edit document metadata.' });
+        .json({ error: 'Editor, Manager, or Admin edit permission is required to modify this document.' });
     }
 
-    const rawName = typeof req.body?.originalName === 'string' ? req.body.originalName.trim() : '';
-    if (!rawName || rawName.length > 255) {
-      return res.status(400).json({ error: 'A valid document name (1-255 chars) is required.' });
+    const changes = [];
+    if (typeof req.body?.originalName === 'string') {
+      const rawName = req.body.originalName.trim();
+      if (!rawName || rawName.length > 255) {
+        return res.status(400).json({ error: 'A valid document name (1-255 chars) is required.' });
+      }
+      const previousName = doc.originalName;
+      doc.originalName = sanitizeFilename(rawName);
+      changes.push(`Renamed from "${previousName}" to "${doc.originalName}"`);
     }
 
-    const previousName = doc.originalName;
-    doc.originalName = sanitizeFilename(rawName);
+    if (typeof req.body?.folder === 'string') {
+      doc.folder = sanitizeFolder(req.body.folder);
+      changes.push(`Moved to folder "${doc.folder}"`);
+    }
+
+    if (changes.length === 0) {
+      return res.status(400).json({ error: 'Provide originalName or folder to update.' });
+    }
+
     await doc.save();
 
     await recordAudit({
@@ -402,7 +641,7 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
       actorEmail: req.user.email,
       action: 'UPDATE_DOCUMENT',
       document: doc,
-      details: `Renamed from "${previousName}" to "${doc.originalName}"`,
+      details: changes.join('; '),
       ipAddress: getClientIp(req),
     });
 
@@ -410,11 +649,164 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
       document: {
         uuid: doc.uuid,
         originalName: doc.originalName,
+        folder: doc.folder,
         mimeType: doc.mimeType,
         sizeBytes: doc.sizeBytes,
         createdAt: doc.createdAt,
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Upload a new document version (requires edit permission; Viewers strictly blocked)
+router.post('/:uuid/versions', requireAuth, async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    const access = await resolveDocumentAccess(req.user, doc);
+    if (!access.canEdit) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ACCESS_DENIED',
+        document: doc,
+        details: 'Unauthorized version upload attempt',
+        ipAddress: getClientIp(req),
+      });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        baseType: 'PERMISSION_VIOLATION',
+        details: `Unauthorized version upload attempt on "${doc.originalName}"`,
+      });
+      return res.status(403).json({ error: 'Edit permission is required to upload new versions.' });
+    }
+
+    const upload = getUploader().single('file');
+    upload(req, res, async (uploadErr) => {
+      if (uploadErr) return next(uploadErr);
+      try {
+        if (!req.file) {
+          return res.status(400).json({ error: 'Please select a file for the new version.' });
+        }
+
+        const nextVersion = (doc.currentVersion || 1) + 1;
+        const safeName = sanitizeFilename(req.file.originalname);
+        const mimeType = req.file.mimetype || 'application/octet-stream';
+        const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 240) : '';
+
+        if (!doc.versions || doc.versions.length === 0) {
+          doc.versions = [
+            {
+              versionNumber: 1,
+              gridFsFileId: doc.gridFsFileId,
+              originalName: doc.originalName,
+              mimeType: doc.mimeType,
+              sizeBytes: doc.sizeBytes,
+              uploadedBy: doc.ownerId,
+              uploadedByEmail: req.user.email,
+              note: 'Initial upload',
+              createdAt: doc.createdAt,
+            },
+          ];
+        }
+
+        const gridFsFileId = await uploadBufferToGridFS({
+          buffer: req.file.buffer,
+          filename: `${doc.uuid}-v${nextVersion}-${safeName}`,
+          mimeType,
+          metadata: {
+            docUuid: doc.uuid,
+            version: nextVersion,
+            uploadedBy: req.user._id.toString(),
+          },
+        });
+
+        doc.currentVersion = nextVersion;
+        doc.gridFsFileId = gridFsFileId;
+        doc.originalName = safeName;
+        doc.mimeType = mimeType;
+        doc.sizeBytes = req.file.size;
+        doc.versions.push({
+          versionNumber: nextVersion,
+          gridFsFileId,
+          originalName: safeName,
+          mimeType,
+          sizeBytes: req.file.size,
+          uploadedBy: req.user._id,
+          uploadedByEmail: req.user.email,
+          note: note || `Version ${nextVersion}`,
+          createdAt: new Date(),
+        });
+
+        await doc.save();
+
+        await recordAudit({
+          actorId: req.user._id,
+          actorEmail: req.user.email,
+          action: 'DOCUMENT_VERSION_UPLOAD',
+          document: doc,
+          details: `Uploaded v${nextVersion}${note ? `: ${note}` : ''}`,
+          ipAddress: getClientIp(req),
+        });
+
+        return res.status(201).json({
+          currentVersion: doc.currentVersion,
+          originalName: doc.originalName,
+        });
+      } catch (err) {
+        return next(err);
+      }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Add collaboration comment (requires canComment; Viewers cannot edit/comment)
+router.post('/:uuid/comments', requireAuth, async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    const access = await resolveDocumentAccess(req.user, doc);
+    if (!access.canComment) {
+      return res.status(403).json({ error: 'Comment permission denied.' });
+    }
+
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text || text.length > 500) {
+      return res.status(400).json({ error: 'Comment text must be between 1 and 500 characters.' });
+    }
+
+    doc.comments.push({
+      authorId: req.user._id,
+      authorName: req.user.name,
+      authorEmail: req.user.email,
+      text,
+      createdAt: new Date(),
+    });
+    await doc.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'DOCUMENT_COMMENT',
+      document: doc,
+      details: text.slice(0, 120),
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(201).json({ comments: doc.comments.slice().reverse() });
   } catch (err) {
     return next(err);
   }

@@ -13,6 +13,12 @@ const accessRequestSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    projectId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Project',
+      default: null,
+      index: true,
+    },
     ownerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -27,7 +33,7 @@ const accessRequestSchema = new mongoose.Schema(
     },
     requestedPermission: {
       type: String,
-      enum: ['view', 'download'],
+      enum: ['view', 'download', 'edit'],
       required: true,
     },
     reason: {

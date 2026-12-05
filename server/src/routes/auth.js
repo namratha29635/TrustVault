@@ -6,13 +6,17 @@ import { User } from '../models/User.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import { notifyUser } from '../services/notificationService.js';
+import {
+  recordFailedLoginSecurityEvent,
+  recordSecurityEvent,
+} from '../services/securityEventService.js';
 import { getEnv } from '../config/env.js';
 
 const router = express.Router();
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const SELF_SIGNUP_ROLES = new Set(['user', 'editor', 'viewer']);
-const ALL_ROLES = new Set(['user', 'editor', 'viewer', 'admin']);
+const SELF_SIGNUP_ROLES = new Set(['user', 'editor', 'viewer', 'manager']);
+const ALL_ROLES = new Set(['user', 'editor', 'viewer', 'manager', 'admin']);
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -68,13 +72,20 @@ router.post('/register', authLimiter, async (req, res, next) => {
       return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
     }
     if (!ALL_ROLES.has(requestedRole)) {
-      return res.status(400).json({ error: 'Role must be user, editor, viewer, or admin.' });
+      return res.status(400).json({ error: 'Role must be user, editor, viewer, manager, or admin.' });
     }
 
     let assignedRole = 'user';
     if (requestedRole === 'admin') {
       const { adminSignupCode } = getEnv();
       if (!adminSignupCode || !safeEqualStrings(adminInviteCode, adminSignupCode)) {
+        await recordSecurityEvent({
+          type: 'ROLE_ESCALATION_ATTEMPT',
+          severity: 'High',
+          actorEmail: rawEmail,
+          ipAddress: getClientIp(req),
+          details: 'Uninvited admin registration attempt blocked',
+        });
         return res.status(403).json({
           error: 'A valid Admin Invite Code is required to create an admin account.',
         });
@@ -140,12 +151,81 @@ router.post('/login', authLimiter, async (req, res, next) => {
     }
 
     const user = await User.findOne({ email: rawEmail }).select('+passwordHash');
+    const ip = getClientIp(req);
+
     if (!user) {
+      await recordAudit({
+        actorId: null,
+        actorEmail: rawEmail,
+        action: 'LOGIN_FAILED',
+        details: 'Unknown account email',
+        ipAddress: ip,
+      });
+      await recordFailedLoginSecurityEvent({
+        actorEmail: rawEmail,
+        ipAddress: ip,
+        reason: 'Unknown email',
+      });
       return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+
+    if (user.status === 'deactivated') {
+      await recordAudit({
+        actorId: user._id,
+        actorEmail: user.email,
+        action: 'LOGIN_FAILED',
+        details: 'Deactivated account attempted login',
+        ipAddress: ip,
+      });
+      await recordSecurityEvent({
+        type: 'SUSPENDED_ACCOUNT_ACCESS',
+        severity: 'High',
+        actorId: user._id,
+        actorEmail: user.email,
+        ipAddress: ip,
+        details: 'Deactivated user attempted to sign in',
+      });
+      return res.status(403).json({
+        error: 'Your account has been deactivated. Please contact your administrator.',
+      });
+    }
+
+    if (user.status === 'suspended') {
+      await recordAudit({
+        actorId: user._id,
+        actorEmail: user.email,
+        action: 'LOGIN_FAILED',
+        details: 'Suspended account attempted login',
+        ipAddress: ip,
+      });
+      await recordSecurityEvent({
+        type: 'SUSPENDED_ACCOUNT_ACCESS',
+        severity: 'High',
+        actorId: user._id,
+        actorEmail: user.email,
+        ipAddress: ip,
+        details: 'Suspended user attempted to sign in',
+      });
+      return res.status(403).json({
+        error: 'Your account has been suspended. Please contact your administrator.',
+      });
     }
 
     const passwordValid = await bcrypt.compare(password, user.passwordHash);
     if (!passwordValid) {
+      await recordAudit({
+        actorId: user._id,
+        actorEmail: user.email,
+        action: 'LOGIN_FAILED',
+        details: 'Invalid password',
+        ipAddress: ip,
+      });
+      await recordFailedLoginSecurityEvent({
+        actorId: user._id,
+        actorEmail: user.email,
+        ipAddress: ip,
+        reason: 'Invalid password',
+      });
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
@@ -165,7 +245,7 @@ router.post('/login', authLimiter, async (req, res, next) => {
       actorId: user._id,
       actorEmail: user.email,
       action: 'LOGIN',
-      ipAddress: getClientIp(req),
+      ipAddress: ip,
     });
 
     return res.status(200).json({
@@ -175,6 +255,7 @@ router.post('/login', authLimiter, async (req, res, next) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        status: user.status,
       },
     });
   } catch (err) {
@@ -201,6 +282,54 @@ router.post('/logout', requireAuth, async (req, res, next) => {
   }
 });
 
+router.post('/setup-password', authLimiter, async (req, res, next) => {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+      return res.status(400).json({ error: 'Invalid invitation token.' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+    }
+
+    const user = await User.findOne({
+      inviteToken: token,
+      inviteExpiresAt: { $gt: new Date() },
+    }).select('+inviteToken');
+
+    if (!user) {
+      return res.status(400).json({ error: 'Invitation link is invalid or has expired.' });
+    }
+
+    if (user.status === 'deactivated' || user.status === 'suspended') {
+      return res.status(403).json({
+        error: 'Your account is currently disabled. Please contact your administrator.',
+      });
+    }
+
+    user.passwordHash = await bcrypt.hash(password, 12);
+    user.inviteToken = null;
+    user.inviteExpiresAt = null;
+    await user.save();
+
+    await recordAudit({
+      actorId: user._id,
+      actorEmail: user.email,
+      action: 'USER_UPDATED',
+      details: 'Password configured via secure invitation link',
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      message: 'Password set successfully! Please sign in to continue.',
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get('/me', requireAuth, (req, res) => {
   return res.status(200).json({
     user: {
@@ -208,6 +337,7 @@ router.get('/me', requireAuth, (req, res) => {
       name: req.user.name,
       email: req.user.email,
       role: req.user.role,
+      status: req.user.status,
     },
   });
 });

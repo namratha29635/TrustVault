@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { AccessRequest } from '../models/AccessRequest.js';
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
+import { Project } from '../models/Project.js';
 import { User } from '../models/User.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import {
@@ -27,10 +28,10 @@ router.post('/', requireAuth, async (req, res, next) => {
     if (!isValidUuid(documentUuid)) {
       return res.status(400).json({ error: 'Please provide a valid Document UUID.' });
     }
-    if (requestedPermission !== 'view' && requestedPermission !== 'download') {
+    if (!['view', 'download', 'edit'].includes(requestedPermission)) {
       return res
         .status(400)
-        .json({ error: "Requested permission must be 'view' or 'download'." });
+        .json({ error: "Requested permission must be 'view', 'download', or 'edit'." });
     }
 
     const uniformResponse = {
@@ -52,6 +53,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       await AccessRequest.create({
         documentId: doc._id,
         documentUuid: doc.uuid,
+        projectId: doc.projectId || null,
         ownerId: doc.ownerId,
         requesterId: req.user._id,
         requestedPermission,
@@ -85,14 +87,32 @@ router.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
-// List incoming requests (for docs you own) and outgoing requests (you submitted)
+// List incoming requests (Owner, Admin, or Project Manager) and outgoing requests
 router.get('/', requireAuth, async (req, res, next) => {
   try {
+    let incomingFilter = { ownerId: req.user._id };
+
+    if (req.user.role === 'admin') {
+      incomingFilter = {};
+    } else if (req.user.role === 'manager') {
+      const managedProjects = await Project.find({
+        members: { $elemMatch: { userId: req.user._id, projectRole: 'manager' } },
+      })
+        .select('_id')
+        .lean();
+      const projectIds = managedProjects.map((p) => p._id);
+      incomingFilter =
+        projectIds.length > 0
+          ? { $or: [{ ownerId: req.user._id }, { projectId: { $in: projectIds } }] }
+          : { ownerId: req.user._id };
+    }
+
     const [incoming, outgoing] = await Promise.all([
-      AccessRequest.find({ ownerId: req.user._id })
+      AccessRequest.find(incomingFilter)
         .sort({ createdAt: -1 })
-        .limit(100)
+        .limit(150)
         .populate('documentId', 'uuid originalName')
+        .populate('projectId', 'uuid name')
         .populate('requesterId', 'name email role')
         .lean(),
       AccessRequest.find({ requesterId: req.user._id })
@@ -108,6 +128,7 @@ router.get('/', requireAuth, async (req, res, next) => {
           id: r._id,
           documentUuid: r.documentUuid,
           documentName: r.documentId.originalName,
+          projectName: r.projectId?.name || null,
           requestedPermission: r.requestedPermission,
           reason: r.reason,
           status: r.status,
@@ -136,7 +157,7 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
-// Approve or deny an access request (owner or admin only - G4)
+// Approve or deny an access request (Owner, Admin, or assigned Project Manager - G4)
 router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
   try {
     const { requestId } = req.params;
@@ -163,7 +184,8 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document no longer exists.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    const project = doc.projectId ? await Project.findById(doc.projectId).lean() : null;
+    if (!canManageDocument(req.user, doc, project)) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -172,7 +194,9 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         details: 'Unauthorized attempt to decide access request',
         ipAddress: getClientIp(req),
       });
-      return res.status(403).json({ error: 'Only the document owner can decide access requests.' });
+      return res
+        .status(403)
+        .json({ error: 'Only the document owner, project manager, or admin can decide requests.' });
     }
 
     if (accessReq.status !== 'pending') {
@@ -185,28 +209,45 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
     await accessReq.save();
 
     if (decision === 'approve') {
-      const grantedPermission =
-        overridePermission === 'view' || overridePermission === 'download'
-          ? overridePermission
-          : accessReq.requestedPermission;
+      const targetPerm = ['view', 'download', 'edit'].includes(overridePermission)
+        ? overridePermission
+        : accessReq.requestedPermission;
 
-      let share = await DocumentShare.findOne({
-        documentId: doc._id,
-        sharedWithUserId: accessReq.requesterId._id,
-        revokedAt: null,
-      });
-
-      if (share) {
-        share.permission = grantedPermission;
-        share.shareToken = crypto.randomBytes(32).toString('hex');
-        await share.save();
+      if (targetPerm === 'edit') {
+        const idx = doc.permissionOverrides.findIndex(
+          (p) => String(p.userId) === String(accessReq.requesterId._id)
+        );
+        const entry = {
+          userId: accessReq.requesterId._id,
+          view: true,
+          upload: false,
+          edit: true,
+          download: true,
+          share: false,
+          delete: false,
+        };
+        if (idx >= 0) doc.permissionOverrides[idx] = entry;
+        else doc.permissionOverrides.push(entry);
+        await doc.save();
       } else {
-        share = await DocumentShare.create({
+        let share = await DocumentShare.findOne({
           documentId: doc._id,
-          ownerId: doc.ownerId,
           sharedWithUserId: accessReq.requesterId._id,
-          permission: grantedPermission,
+          revokedAt: null,
         });
+
+        if (share) {
+          share.permission = targetPerm;
+          share.shareToken = crypto.randomBytes(32).toString('hex');
+          await share.save();
+        } else {
+          share = await DocumentShare.create({
+            documentId: doc._id,
+            ownerId: doc.ownerId,
+            sharedWithUserId: accessReq.requesterId._id,
+            permission: targetPerm,
+          });
+        }
       }
 
       await recordAudit({
@@ -214,8 +255,9 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         actorEmail: req.user.email,
         action: 'ACCESS_APPROVED',
         document: doc,
+        projectUuid: project?.uuid || null,
         targetUser: accessReq.requesterId,
-        permission: grantedPermission,
+        permission: targetPerm,
         ipAddress: getClientIp(req),
       });
 
@@ -224,8 +266,9 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         actorEmail: req.user.email,
         action: 'SHARE',
         document: doc,
+        projectUuid: project?.uuid || null,
         targetUser: accessReq.requesterId,
-        permission: grantedPermission,
+        permission: targetPerm === 'edit' ? 'download' : targetPerm,
         details: 'Granted via access request approval',
         ipAddress: getClientIp(req),
       });
@@ -234,8 +277,8 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         userId: accessReq.requesterId._id,
         email: accessReq.requesterId.email,
         type: 'REQUEST_DECIDED',
-        title: `Access request approved (${grantedPermission})`,
-        message: `Your request for "${doc.originalName}" was approved with ${grantedPermission} access.`,
+        title: `Access request approved (${targetPerm})`,
+        message: `Your request for "${doc.originalName}" was approved with ${targetPerm} access.`,
         documentUuid: doc.uuid,
       });
     } else {
@@ -244,6 +287,7 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         actorEmail: req.user.email,
         action: 'ACCESS_DENIED_REQUEST',
         document: doc,
+        projectUuid: project?.uuid || null,
         targetUser: accessReq.requesterId,
         permission: accessReq.requestedPermission,
         ipAddress: getClientIp(req),
@@ -254,7 +298,7 @@ router.post('/:requestId/decide', requireAuth, async (req, res, next) => {
         email: accessReq.requesterId.email,
         type: 'REQUEST_DECIDED',
         title: 'Access request denied',
-        message: `Your access request for document ${doc.uuid} was denied by the owner.`,
+        message: `Your access request for document ${doc.uuid} was denied.`,
         documentUuid: doc.uuid,
       });
     }

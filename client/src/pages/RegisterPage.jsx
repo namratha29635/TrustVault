@@ -13,13 +13,19 @@ const ROLE_OPTIONS = [
     id: 'editor',
     label: 'Editor',
     badgeClass: 'badge-info',
-    description: 'Everything User can do, plus rename/edit metadata on owned docs.',
+    description: 'Upload, edit, version & collaborate on authorized project docs.',
+  },
+  {
+    id: 'manager',
+    label: 'Manager',
+    badgeClass: 'badge-info',
+    description: 'Manage assigned projects, members, permissions & requests.',
   },
   {
     id: 'viewer',
     label: 'Viewer',
     badgeClass: 'badge-danger',
-    description: 'Read-only collaborator. Open & download shared files; cannot upload.',
+    description: 'Read-only collaborator. View shared files; download if permitted.',
   },
   {
     id: 'admin',

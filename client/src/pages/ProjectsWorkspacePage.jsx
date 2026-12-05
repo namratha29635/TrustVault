@@ -1,0 +1,317 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import AuditTable from '../components/AuditTable.jsx';
+
+export default function ProjectsWorkspacePage() {
+  const { user } = useAuth();
+  const [projects, setProjects] = useState([]);
+  const [selectedUuid, setSelectedUuid] = useState('');
+  const [detail, setDetail] = useState(null);
+  const [projectAudit, setProjectAudit] = useState(null);
+  const [query, setQuery] = useState('');
+  const [folderFilter, setFolderFilter] = useState('ALL');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const [memberEmail, setMemberEmail] = useState('');
+  const [memberRole, setMemberRole] = useState('viewer');
+
+  async function loadProjects() {
+    setError('');
+    try {
+      const res = await apiRequest('/api/projects');
+      const list = res.projects || [];
+      setProjects(list);
+      if (list.length > 0 && !selectedUuid) {
+        setSelectedUuid(list[0].uuid);
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load projects.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadSelectedProject(uuid) {
+    if (!uuid) {
+      setDetail(null);
+      setProjectAudit(null);
+      return;
+    }
+    setError('');
+    try {
+      const res = await apiRequest(`/api/projects/${uuid}`);
+      setDetail(res);
+      if (res.project.canManage) {
+        const auditRes = await apiRequest(`/api/audit/projects/${uuid}`);
+        setProjectAudit(auditRes);
+      } else {
+        setProjectAudit(null);
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to load project details.');
+    }
+  }
+
+  useEffect(() => {
+    loadProjects();
+  }, []);
+
+  useEffect(() => {
+    loadSelectedProject(selectedUuid);
+  }, [selectedUuid]);
+
+  async function handleAddMember(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/projects/${selectedUuid}/members`, {
+        method: 'POST',
+        body: JSON.stringify({ email: memberEmail, projectRole: memberRole }),
+      });
+      setNotice(`Assigned ${memberEmail} as ${memberRole}.`);
+      setMemberEmail('');
+      await loadSelectedProject(selectedUuid);
+    } catch (err) {
+      setError(err.message || 'Failed to add member.');
+    }
+  }
+
+  async function handleRemoveMember(userId, email) {
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/projects/${selectedUuid}/members/${userId}`, {
+        method: 'DELETE',
+      });
+      setNotice(`Removed ${email} from project.`);
+      await loadSelectedProject(selectedUuid);
+    } catch (err) {
+      setError(err.message || 'Could not remove member.');
+    }
+  }
+
+  const heading =
+    user?.role === 'manager'
+      ? 'Manager Project Workspace'
+      : user?.role === 'viewer'
+        ? 'Viewer Read-Only Portal'
+        : 'Projects & Collaborative Documents';
+
+  const docs = detail?.documents || [];
+  const folders = ['ALL', ...Array.from(new Set(docs.map((d) => d.folder || '/')))];
+  const q = query.trim().toLowerCase();
+  const filteredDocs = docs.filter((d) => {
+    const matchesFolder = folderFilter === 'ALL' || (d.folder || '/') === folderFilter;
+    const matchesQuery =
+      !q || d.originalName.toLowerCase().includes(q) || d.uuid.toLowerCase().includes(q);
+    return matchesFolder && matchesQuery;
+  });
+
+  return (
+    <div>
+      {error && <div className="alert alert-error">{error}</div>}
+      {notice && <div className="alert alert-success">{notice}</div>}
+
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h1 className="card-title">{heading}</h1>
+            <div className="muted">
+              Project-level isolation enforced on the server. Only assigned members can view
+              project documents.
+            </div>
+          </div>
+          {projects.length > 0 && (
+            <select
+              className="select"
+              value={selectedUuid}
+              onChange={(e) => setSelectedUuid(e.target.value)}
+              style={{ width: 'auto', minWidth: 220 }}
+            >
+              {projects.map((p) => (
+                <option key={p.uuid} value={p.uuid}>
+                  {p.name} ({p.myProjectRole || user?.role})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {loading ? (
+          <p className="muted">Loading assigned projects…</p>
+        ) : projects.length === 0 ? (
+          <p className="muted">
+            You are not assigned to any projects yet. Ask an Administrator to assign you to a
+            project.
+          </p>
+        ) : null}
+      </div>
+
+      {detail && (
+        <>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">{detail.project.name} — Documents ({filteredDocs.length})</h2>
+                <div className="muted">{detail.project.description || 'No description'}</div>
+              </div>
+              <div className="row-actions">
+                <select
+                  className="select"
+                  value={folderFilter}
+                  onChange={(e) => setFolderFilter(e.target.value)}
+                  style={{ width: 'auto' }}
+                >
+                  {folders.map((f) => (
+                    <option key={f} value={f}>
+                      Folder: {f}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="search"
+                  className="input"
+                  placeholder="Search documents…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  style={{ width: 'auto', minWidth: 200 }}
+                />
+              </div>
+            </div>
+
+            {filteredDocs.length === 0 ? (
+              <p className="muted">No documents in this project match your filter.</p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Document</th>
+                      <th>Folder</th>
+                      <th>Version</th>
+                      <th>Owner</th>
+                      <th>Size</th>
+                      <th>Updated</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredDocs.map((d) => (
+                      <tr key={d.uuid}>
+                        <td>
+                          <strong>{d.originalName}</strong>
+                          <div className="mono muted">{d.uuid}</div>
+                        </td>
+                        <td className="mono">{d.folder}</td>
+                        <td>
+                          <span className="badge badge-neutral">v{d.currentVersion}</span>
+                        </td>
+                        <td>{d.owner.email}</td>
+                        <td>{formatBytes(d.sizeBytes)}</td>
+                        <td>{formatDateTime(d.updatedAt)}</td>
+                        <td>
+                          <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
+                            Open
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h2 className="card-title" style={{ marginBottom: 12 }}>
+              Project Members ({detail.project.members.length})
+            </h2>
+
+            {detail.project.canManage && (
+              <form
+                onSubmit={handleAddMember}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}
+              >
+                <input
+                  type="email"
+                  className="input"
+                  placeholder="User email address"
+                  required
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  style={{ flex: '2 1 220px' }}
+                />
+                <select
+                  className="select"
+                  value={memberRole}
+                  onChange={(e) => setMemberRole(e.target.value)}
+                  style={{ flex: '1 1 150px' }}
+                >
+                  <option value="viewer">Viewer</option>
+                  <option value="editor">Editor</option>
+                  {user?.role === 'admin' && <option value="manager">Manager</option>}
+                </select>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  Assign Member
+                </button>
+              </form>
+            )}
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Project Role</th>
+                    <th>Account Role</th>
+                    <th>Status</th>
+                    {detail.project.canManage && <th>Actions</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.project.members.map((m) => (
+                    <tr key={m.userId}>
+                      <td>{m.name}</td>
+                      <td>{m.email}</td>
+                      <td>
+                        <span className="badge badge-info">{m.projectRole}</span>
+                      </td>
+                      <td>{m.accountRole}</td>
+                      <td>{m.status}</td>
+                      {detail.project.canManage && (
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() => handleRemoveMember(m.userId, m.email)}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {projectAudit && (
+            <div className="card">
+              <h2 className="card-title" style={{ marginBottom: 12 }}>
+                Project Audit Activity (Manager / Admin)
+              </h2>
+              <AuditTable logs={projectAudit.logs} verification={projectAudit.verification} />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

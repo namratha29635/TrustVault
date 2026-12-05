@@ -5,6 +5,7 @@ function roleBadgeStyle(role) {
   switch (role) {
     case 'admin':
       return 'badge-warn';
+    case 'manager':
     case 'editor':
       return 'badge-info';
     case 'viewer':
@@ -17,11 +18,13 @@ function roleBadgeStyle(role) {
 function roleSummary(role) {
   switch (role) {
     case 'admin':
-      return 'Governance, audit oversight & role management';
+      return 'Full system governance, RBAC, audit & security';
+    case 'manager':
+      return 'Project management, member roles & approvals';
     case 'editor':
-      return 'Upload, share & edit owned metadata';
+      return 'Upload, edit, version & collaborate on projects';
     case 'viewer':
-      return 'Read-only access to shared files';
+      return 'Read-only access to authorized documents';
     default:
       return 'Upload, share & revoke owned documents';
   }
@@ -64,6 +67,18 @@ export default function Sidebar() {
           <span>My Documents</span>
         </NavLink>
         <NavLink
+          to="/projects"
+          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+        >
+          <span>
+            {user.role === 'manager'
+              ? 'Manager Workspace'
+              : user.role === 'viewer'
+                ? 'Viewer Portal'
+                : 'Projects'}
+          </span>
+        </NavLink>
+        <NavLink
           to="/shared"
           className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
         >
@@ -83,20 +98,73 @@ export default function Sidebar() {
           {unreadCount > 0 && <span className="badge badge-warn">{unreadCount}</span>}
         </NavLink>
 
-        <div className="sidebar-section-label">Security & Governance</div>
+        <div className="sidebar-section-label">Activity</div>
         <NavLink
           to="/audit"
           className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
         >
           <span>Audit Trail</span>
         </NavLink>
+
         {user.role === 'admin' && (
-          <NavLink
-            to="/admin"
-            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-          >
-            <span>Admin Console</span>
-          </NavLink>
+          <>
+            <div className="sidebar-section-label">Admin Module</div>
+            <NavLink
+              to="/admin"
+              end
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Overview</span>
+            </NavLink>
+            <NavLink
+              to="/admin/users"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Users</span>
+            </NavLink>
+            <NavLink
+              to="/admin/projects"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Projects</span>
+            </NavLink>
+            <NavLink
+              to="/admin/documents"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Documents</span>
+            </NavLink>
+            <NavLink
+              to="/admin/permissions"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Access & Permissions</span>
+            </NavLink>
+            <NavLink
+              to="/admin/requests"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Access Requests</span>
+            </NavLink>
+            <NavLink
+              to="/admin/audit"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Audit Logs</span>
+            </NavLink>
+            <NavLink
+              to="/admin/security"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Security Events</span>
+            </NavLink>
+            <NavLink
+              to="/admin/settings"
+              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+            >
+              <span>Settings</span>
+            </NavLink>
+          </>
         )}
       </nav>
 

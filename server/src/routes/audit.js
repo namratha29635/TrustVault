@@ -1,7 +1,12 @@
 import express from 'express';
 import { AuditLog } from '../models/AuditLog.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
-import { findDocumentByUuid, canManageDocument } from '../services/authzService.js';
+import {
+  findDocumentByUuid,
+  findProjectByUuid,
+  canManageDocument,
+  canManageProject,
+} from '../services/authzService.js';
 import { verifyAuditChain, recordAudit } from '../services/auditService.js';
 
 const router = express.Router();
@@ -43,17 +48,43 @@ router.get('/documents/:uuid', requireAuth, async (req, res, next) => {
   }
 });
 
-// Read-only audit trail for documents the current user owns (plus their own auth events)
+// Read-only audit trail for a project (Admin or assigned Project Manager only)
+router.get('/projects/:uuid', requireAuth, async (req, res, next) => {
+  try {
+    const project = await findProjectByUuid(req.params.uuid);
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+
+    if (!canManageProject(req.user, project)) {
+      return res
+        .status(403)
+        .json({ error: 'Only Admin or an assigned Project Manager can view project audit logs.' });
+    }
+
+    const [logs, verification] = await Promise.all([
+      AuditLog.find({ projectUuid: project.uuid }).sort({ sequence: -1 }).limit(200).lean(),
+      verifyAuditChain(),
+    ]);
+
+    return res.status(200).json({
+      project: { uuid: project.uuid, name: project.name },
+      logs,
+      verification,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Read-only audit trail for documents the current user owns + their own actions
 router.get('/my', requireAuth, async (req, res, next) => {
   try {
     const [logs, verification] = await Promise.all([
       AuditLog.find({
         $or: [
           { documentOwnerId: req.user._id },
-          {
-            actorId: req.user._id,
-            action: { $in: ['REGISTER', 'LOGIN', 'LOGOUT'] },
-          },
+          { actorId: req.user._id },
         ],
       })
         .sort({ sequence: -1 })

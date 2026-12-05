@@ -10,6 +10,8 @@ import { DocumentShare } from '../src/models/DocumentShare.js';
 import { AuditLog } from '../src/models/AuditLog.js';
 import { AccessRequest } from '../src/models/AccessRequest.js';
 import { Notification } from '../src/models/Notification.js';
+import { Project } from '../src/models/Project.js';
+import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { verifyAuditChain } from '../src/services/auditService.js';
 import { setMailTransporterForTest } from '../src/services/notificationService.js';
 
@@ -37,6 +39,8 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       AuditLog.syncIndexes(),
       AccessRequest.syncIndexes(),
       Notification.syncIndexes(),
+      Project.syncIndexes(),
+      SecurityEvent.syncIndexes(),
     ]);
     app = createApp();
   });
@@ -57,6 +61,8 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       AuditLog.collection.deleteMany({}),
       AccessRequest.deleteMany({}),
       Notification.deleteMany({}),
+      Project.deleteMany({}),
+      SecurityEvent.deleteMany({}),
     ]);
   });
 
@@ -703,5 +709,266 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       `/api/notifications/${aliceNotifs.body.notifications[0].id}/read`
     );
     assert.equal(bobIdorAttempt.status, 404);
+  });
+
+  it('Admin User Management: invite setup, duplicate prevention, suspend/deactivate blocks, and security events', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    await User.create({
+      name: 'Root Admin',
+      email: 'admin@example.com',
+      passwordHash,
+      role: 'admin',
+      status: 'active',
+    });
+
+    const adminAgent = request.agent(app);
+    await adminAgent.post('/api/auth/login').send({
+      email: 'admin@example.com',
+      password: 'AdminPass123!',
+    });
+
+    // Admin creates a Manager via secure invitation link
+    const createRes = await adminAgent.post('/api/admin/users').send({
+      name: 'Maya Manager',
+      email: 'maya.manager@example.com',
+      role: 'manager',
+      sendInvite: true,
+    });
+    assert.equal(createRes.status, 201);
+    assert.ok(createRes.body.invitePath);
+
+    // Duplicate email rejected
+    const dupRes = await adminAgent.post('/api/admin/users').send({
+      name: 'Dup',
+      email: 'maya.manager@example.com',
+      role: 'viewer',
+      sendInvite: true,
+    });
+    assert.equal(dupRes.status, 409);
+
+    // Invited user sets password via invitation token and signs in
+    const inviteToken = createRes.body.invitePath.split('token=')[1];
+    const setupRes = await request(app).post('/api/auth/setup-password').send({
+      token: inviteToken,
+      password: 'MayaSecret123!',
+    });
+    assert.equal(setupRes.status, 200);
+
+    const mayaAgent = request.agent(app);
+    const mayaLogin = await mayaAgent.post('/api/auth/login').send({
+      email: 'maya.manager@example.com',
+      password: 'MayaSecret123!',
+      expectedRole: 'manager',
+    });
+    assert.equal(mayaLogin.status, 200);
+
+    // Admin suspends Maya -> Maya's active session is immediately refused (403)
+    const suspendRes = await adminAgent
+      .patch(`/api/admin/users/${createRes.body.user.id}/status`)
+      .send({ status: 'suspended' });
+    assert.equal(suspendRes.status, 200);
+    assert.equal((await mayaAgent.get('/api/auth/me')).status, 403);
+
+    // Admin deactivates Maya -> login returns exact deactivation message
+    await adminAgent
+      .patch(`/api/admin/users/${createRes.body.user.id}/status`)
+      .send({ status: 'deactivated' });
+    const deactivatedLogin = await request(app).post('/api/auth/login').send({
+      email: 'maya.manager@example.com',
+      password: 'MayaSecret123!',
+    });
+    assert.equal(deactivatedLogin.status, 403);
+    assert.equal(
+      deactivatedLogin.body.error,
+      'Your account has been deactivated. Please contact your administrator.'
+    );
+
+    // Multiple failed logins trigger High severity security event and can be reviewed
+    for (let i = 0; i < 3; i += 1) {
+      const bad = await request(app).post('/api/auth/login').send({
+        email: 'admin@example.com',
+        password: 'WrongPassword!',
+      });
+      assert.equal(bad.status, 401);
+    }
+
+    const secEvents = await adminAgent.get('/api/admin/security-events?severity=High');
+    assert.equal(secEvents.status, 200);
+    assert.ok(secEvents.body.events.some((e) => e.type === 'MULTIPLE_FAILED_LOGINS'));
+    assert.ok(secEvents.body.events.some((e) => e.type === 'SUSPENDED_ACCOUNT_ACCESS'));
+
+    const targetEvent = secEvents.body.events[0];
+    const reviewRes = await adminAgent
+      .patch(`/api/admin/security-events/${targetEvent._id}/review`)
+      .send({ resolutionNote: 'Verified brute force test' });
+    assert.equal(reviewRes.status, 200);
+    assert.equal(reviewRes.body.event.reviewed, true);
+  });
+
+  it('enforces Project isolation and Manager / Editor / Viewer permissions across projects', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const passwordHash = await bcrypt.hash('AdminPass123!', 10);
+    await User.create({
+      name: 'Root Admin',
+      email: 'admin@example.com',
+      passwordHash,
+      role: 'admin',
+      status: 'active',
+    });
+
+    const adminAgent = request.agent(app);
+    await adminAgent.post('/api/auth/login').send({
+      email: 'admin@example.com',
+      password: 'AdminPass123!',
+    });
+
+    // Create Manager, Editor, Viewer, and Outsider accounts
+    const createAccount = async (name, email, role) => {
+      const r = await adminAgent.post('/api/admin/users').send({
+        name,
+        email,
+        role,
+        password: 'Password123!',
+        sendInvite: false,
+      });
+      assert.equal(r.status, 201);
+      const agent = request.agent(app);
+      const login = await agent.post('/api/auth/login').send({ email, password: 'Password123!' });
+      assert.equal(login.status, 200);
+      return { agent, user: r.body.user };
+    };
+
+    const { agent: manager, user: managerUser } = await createAccount(
+      'Mona Manager',
+      'mona@example.com',
+      'manager'
+    );
+    const { agent: editor, user: editorUser } = await createAccount(
+      'Evan Editor',
+      'evan@example.com',
+      'editor'
+    );
+    const { agent: viewer, user: viewerUser } = await createAccount(
+      'Vera Viewer',
+      'vera@example.com',
+      'viewer'
+    );
+    const { agent: outsider } = await createAccount(
+      'Oscar Outsider',
+      'oscar@example.com',
+      'editor'
+    );
+
+    // Admin creates Project Alpha and Project Beta
+    const projA = await adminAgent.post('/api/projects').send({
+      name: 'Project Alpha',
+      description: 'Confidential Alpha',
+      members: [{ userId: managerUser.id, projectRole: 'manager' }],
+    });
+    assert.equal(projA.status, 201);
+    const alphaUuid = projA.body.project.uuid;
+
+    const projB = await adminAgent.post('/api/projects').send({
+      name: 'Project Beta',
+      description: 'Isolated Beta',
+    });
+    assert.equal(projB.status, 201);
+    const betaUuid = projB.body.project.uuid;
+
+    // Manager CANNOT access Admin endpoints or unassigned Project Beta
+    assert.equal((await manager.get('/api/admin/users')).status, 403);
+    assert.equal((await manager.get(`/api/projects/${betaUuid}`)).status, 403);
+
+    // Manager assigns Evan as editor and Vera as viewer in Project Alpha, but CANNOT assign manager
+    assert.equal(
+      (
+        await manager.post(`/api/projects/${alphaUuid}/members`).send({
+          email: 'oscar@example.com',
+          projectRole: 'manager',
+        })
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await manager.post(`/api/projects/${alphaUuid}/members`).send({
+          email: 'evan@example.com',
+          projectRole: 'editor',
+        })
+      ).status,
+      200
+    );
+    assert.equal(
+      (
+        await manager.post(`/api/projects/${alphaUuid}/members`).send({
+          email: 'vera@example.com',
+          projectRole: 'viewer',
+        })
+      ).status,
+      200
+    );
+
+    // Editor uploads document into Project Alpha (/contracts folder)
+    const upRes = await editor
+      .post('/api/documents')
+      .field('projectUuid', alphaUuid)
+      .field('folder', '/contracts')
+      .attach('file', Buffer.from('Alpha v1'), 'alpha.txt');
+    assert.equal(upRes.status, 201);
+    const docUuid = upRes.body.document.uuid;
+
+    // Editor uploads v2 and adds comment; Outsider is strictly blocked (403)
+    const v2Res = await editor
+      .post(`/api/documents/${docUuid}/versions`)
+      .field('note', 'Updated terms')
+      .attach('file', Buffer.from('Alpha v2'), 'alpha-v2.txt');
+    assert.equal(v2Res.status, 201);
+    assert.equal(v2Res.body.currentVersion, 2);
+
+    assert.equal(
+      (await editor.post(`/api/documents/${docUuid}/comments`).send({ text: 'Reviewed v2' }))
+        .status,
+      201
+    );
+    assert.equal((await outsider.get(`/api/documents/${docUuid}/view`)).status, 403);
+
+    // Viewer can preview v1 & v2, CANNOT upload, edit, version, comment, or download by default
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/view`)).text, 'Alpha v2');
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/view?version=1`)).text, 'Alpha v1');
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/download`)).status, 403);
+    assert.equal(
+      (await viewer.patch(`/api/documents/${docUuid}`).send({ originalName: 'hack.txt' })).status,
+      403
+    );
+    assert.equal(
+      (await viewer.post(`/api/documents/${docUuid}/comments`).send({ text: 'nope' })).status,
+      403
+    );
+
+    // Admin grants Viewer explicit download permission -> now download succeeds (200)
+    const permRes = await adminAgent
+      .put(`/api/admin/permissions/documents/${docUuid}`)
+      .send({
+        userId: viewerUser.id,
+        view: true,
+        download: true,
+        edit: false,
+        upload: false,
+        share: false,
+        delete: false,
+      });
+    assert.equal(permRes.status, 200);
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/download`)).status, 200);
+
+    // Manager can view Project Alpha audit log and Admin audit filters work
+    const projAudit = await manager.get(`/api/audit/projects/${alphaUuid}`);
+    assert.equal(projAudit.status, 200);
+    assert.ok(projAudit.body.logs.length > 0);
+
+    const adminAudit = await adminAgent.get('/api/admin/audit?action=DOCUMENT_VERSION_UPLOAD');
+    assert.equal(adminAudit.status, 200);
+    assert.equal(adminAudit.body.logs.length, 1);
+    assert.equal(adminAudit.body.verification.valid, true);
   });
 });

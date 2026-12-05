@@ -3,6 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { DocumentShare } from '../models/DocumentShare.js';
+import { Project } from '../models/Project.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import {
   findDocumentByUuid,
@@ -15,6 +16,11 @@ import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
 
+async function canManageWithProject(user, doc) {
+  const project = doc.projectId ? await Project.findById(doc.projectId).lean() : null;
+  return canManageDocument(user, doc, project);
+}
+
 // List shares for a document (owner or admin only - G4)
 router.get('/documents/:uuid', requireAuth, async (req, res, next) => {
   try {
@@ -23,7 +29,7 @@ router.get('/documents/:uuid', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    if (!(await canManageWithProject(req.user, doc))) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -70,7 +76,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    if (!(await canManageWithProject(req.user, doc))) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -184,7 +190,7 @@ router.delete('/documents/:uuid', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    if (!(await canManageWithProject(req.user, doc))) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -248,7 +254,7 @@ router.delete('/documents/:uuid/:shareId', requireAuth, async (req, res, next) =
       return res.status(404).json({ error: 'Document not found.' });
     }
 
-    if (!canManageDocument(req.user, doc)) {
+    if (!(await canManageWithProject(req.user, doc))) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,

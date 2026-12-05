@@ -8,13 +8,14 @@ let writeQueue = Promise.resolve();
 export function computeEntryHash(payload) {
   const canonical = JSON.stringify({
     sequence: payload.sequence,
-    actorId: String(payload.actorId),
+    actorId: payload.actorId ? String(payload.actorId) : null,
     actorEmail: payload.actorEmail,
     action: payload.action,
     documentId: payload.documentId ? String(payload.documentId) : null,
     documentUuid: payload.documentUuid || null,
     documentName: payload.documentName || null,
     documentOwnerId: payload.documentOwnerId ? String(payload.documentOwnerId) : null,
+    projectUuid: payload.projectUuid || null,
     targetUserId: payload.targetUserId ? String(payload.targetUserId) : null,
     targetEmail: payload.targetEmail || null,
     permission: payload.permission || null,
@@ -27,12 +28,13 @@ export function computeEntryHash(payload) {
 }
 
 export function recordAudit({
-  actorId,
+  actorId = null,
   actorEmail,
   action,
   document = null,
   documentUuid = null,
   documentName = null,
+  projectUuid = null,
   targetUser = null,
   permission = null,
   details = null,
@@ -64,6 +66,7 @@ export function recordAudit({
       documentUuid: docUuid,
       documentName: docName,
       documentOwnerId: docOwnerId,
+      projectUuid,
       targetUserId: targetId,
       targetEmail,
       permission,
@@ -81,6 +84,7 @@ export function recordAudit({
       documentUuid: docUuid,
       documentName: docName,
       documentOwnerId: docOwnerId,
+      projectUuid,
       targetUserId: targetId,
       targetEmail,
       permission,

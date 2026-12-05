@@ -52,3 +52,14 @@ This log tracks how AI assistance was used to build **TrustVault**, where initia
 - **What was wrong:** `createAuthLimiter()` in `server/src/routes/auth.js` checked `process.env.NODE_ENV === 'test'` once at module import time. Because ESM `import` statements hoist before `before()` hooks run, `NODE_ENV` was not yet `'test'` when `auth.js` loaded — causing tests 8–10 to hit HTTP `429 Too Many Requests` once requests crossed 30.
 - **What we did:** Replaced the import-time conditional with `express-rate-limit`'s dynamic `skip: () => process.env.NODE_ENV === 'test'` option so test mode bypasses rate limiting reliably at request time while keeping production/dev rate limiting active.
 
+## Entry 9 — Preserving G1/G3/G4 While Adding Project & Manager RBAC
+- **Context:** Extending TrustVault with Projects, Managers, Editors, Viewers, and granular permissions.
+- **What we had to guard against:** Naively giving `manager` or `editor` system-wide permissions—or letting project `viewer` members download project files by default—would violate **G1** (no unauthorized cross-resource access), **G3** (view-only users cannot download), and **G4** (owner-only/authorized management).
+- **What we did:** Scoped `canManageProject()` strictly to projects where the user holds `projectRole === 'manager'` (blocking `admin` routes and unassigned projects with `403`), blocked Managers from assigning the `manager` role, and updated `resolveDocumentAccess()` so project `viewer` members still have `canDownload: false` unless granted explicit `download` permission via share or `permissionOverrides`.
+
+## Entry 10 — Auditing Unknown-Email Failed Logins Without Breaking Hash Chain
+- **Context:** Logging `LOGIN_FAILED` events for both invalid passwords and unknown emails into `AuditLog`.
+- **What was wrong:** `AuditLog.actorId` was marked `required: true` and `computeEntryHash()` called `String(payload.actorId)`, which would fail schema validation when someone attempted to log in with a non-existent email (`actorId: null`).
+- **What we did:** Made `AuditLog.actorId` optional (`default: null`) and normalized `actorId: payload.actorId ? String(payload.actorId) : null` inside `computeEntryHash()`, allowing failed logins for unknown emails to be recorded into the same SHA-256 hash chain and escalated in `SecurityEvent`.
+
+

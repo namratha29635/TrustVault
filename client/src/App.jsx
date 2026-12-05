@@ -4,15 +4,24 @@ import Navbar from './components/Navbar.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
+import SetupPasswordPage from './pages/SetupPasswordPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
+import ProjectsWorkspacePage from './pages/ProjectsWorkspacePage.jsx';
 import SharedWithMePage from './pages/SharedWithMePage.jsx';
 import AccessRequestsPage from './pages/AccessRequestsPage.jsx';
 import DocumentDetailPage from './pages/DocumentDetailPage.jsx';
 import SharedTokenPage from './pages/SharedTokenPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
-import AdminPage from './pages/AdminPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
+import AdminOverviewPage from './pages/admin/AdminOverviewPage.jsx';
+import AdminUsersPage from './pages/admin/AdminUsersPage.jsx';
+import AdminProjectsPage from './pages/admin/AdminProjectsPage.jsx';
+import AdminDocumentsPage from './pages/admin/AdminDocumentsPage.jsx';
+import AdminPermissionsPage from './pages/admin/AdminPermissionsPage.jsx';
+import AdminAuditLogsPage from './pages/admin/AdminAuditLogsPage.jsx';
+import AdminSecurityEventsPage from './pages/admin/AdminSecurityEventsPage.jsx';
+import AdminSettingsPage from './pages/admin/AdminSettingsPage.jsx';
 
 function FlashBanner() {
   const { flash, clearFlash } = useAuth();
@@ -54,6 +63,18 @@ function ProtectedRoute({ children }) {
   if (!user) {
     const next = encodeURIComponent(`${location.pathname}${location.search}`);
     return <Navigate to={`/login?next=${next}`} replace />;
+  }
+  return children;
+}
+
+function AdminRoute({ children }) {
+  const { user } = useAuth();
+  if (user?.role !== 'admin') {
+    return (
+      <div className="card">
+        <div className="alert alert-error">Admin access required.</div>
+      </div>
+    );
   }
   return children;
 }
@@ -103,6 +124,7 @@ function AppShell() {
                 </GuestOnlyRoute>
               }
             />
+            <Route path="/setup-password" element={<SetupPasswordPage />} />
             <Route
               path="*"
               element={
@@ -124,13 +146,85 @@ function AppShell() {
         <FlashBanner />
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/projects" element={<ProjectsWorkspacePage />} />
           <Route path="/shared" element={<SharedWithMePage />} />
           <Route path="/requests" element={<AccessRequestsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/documents/:uuid" element={<DocumentDetailPage />} />
           <Route path="/shared/:token" element={<SharedTokenPage />} />
           <Route path="/audit" element={<AuditPage />} />
-          <Route path="/admin" element={<AdminPage />} />
+          <Route
+            path="/admin"
+            element={
+              <AdminRoute>
+                <AdminOverviewPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <AdminRoute>
+                <AdminUsersPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/projects"
+            element={
+              <AdminRoute>
+                <AdminProjectsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/documents"
+            element={
+              <AdminRoute>
+                <AdminDocumentsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/permissions"
+            element={
+              <AdminRoute>
+                <AdminPermissionsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/requests"
+            element={
+              <AdminRoute>
+                <AccessRequestsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/audit"
+            element={
+              <AdminRoute>
+                <AdminAuditLogsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/security"
+            element={
+              <AdminRoute>
+                <AdminSecurityEventsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/settings"
+            element={
+              <AdminRoute>
+                <AdminSettingsPage />
+              </AdminRoute>
+            }
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

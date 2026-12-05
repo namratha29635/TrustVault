@@ -24,8 +24,23 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['user', 'viewer', 'editor', 'admin'],
+      enum: ['user', 'viewer', 'editor', 'manager', 'admin'],
       default: 'user',
+    },
+    status: {
+      type: String,
+      enum: ['active', 'suspended', 'deactivated'],
+      default: 'active',
+      index: true,
+    },
+    inviteToken: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    inviteExpiresAt: {
+      type: Date,
+      default: null,
     },
   },
   {

@@ -1,14 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
-import { useAuth } from '../context/AuthContext.jsx';
 import DocumentViewer from '../components/DocumentViewer.jsx';
 import AuditTable from '../components/AuditTable.jsx';
 
 export default function DocumentDetailPage() {
   const { uuid } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
 
   const [docData, setDocData] = useState(null);
   const [shares, setShares] = useState([]);
@@ -23,7 +21,15 @@ export default function DocumentDetailPage() {
   const [sharing, setSharing] = useState(false);
 
   const [renameValue, setRenameValue] = useState('');
+  const [folderValue, setFolderValue] = useState('/');
   const [renaming, setRenaming] = useState(false);
+
+  const [versionNote, setVersionNote] = useState('');
+  const [uploadingVersion, setUploadingVersion] = useState(false);
+  const versionFileRef = useRef(null);
+
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
 
   async function loadAll() {
     setError('');
@@ -31,6 +37,7 @@ export default function DocumentDetailPage() {
       const meta = await apiRequest(`/api/documents/${uuid}`);
       setDocData(meta);
       setRenameValue(meta.document.originalName);
+      setFolderValue(meta.document.folder || '/');
 
       if (meta.access.canManage) {
         const [sharesRes, auditRes] = await Promise.all([
@@ -51,7 +58,7 @@ export default function DocumentDetailPage() {
     loadAll();
   }, [uuid]);
 
-  async function handleRename(e) {
+  async function handleSaveMetadata(e) {
     e.preventDefault();
     setError('');
     setNotice('');
@@ -59,14 +66,63 @@ export default function DocumentDetailPage() {
     try {
       const res = await apiRequest(`/api/documents/${uuid}`, {
         method: 'PATCH',
-        body: JSON.stringify({ originalName: renameValue }),
+        body: JSON.stringify({ originalName: renameValue, folder: folderValue }),
       });
-      setNotice(`Document renamed to "${res.document.originalName}".`);
+      setNotice(`Updated "${res.document.originalName}" (folder: ${res.document.folder}).`);
       await loadAll();
     } catch (err) {
-      setError(err.message || 'Rename failed.');
+      setError(err.message || 'Update failed.');
     } finally {
       setRenaming(false);
+    }
+  }
+
+  async function handleUploadVersion(e) {
+    e.preventDefault();
+    const file = versionFileRef.current?.files?.[0];
+    if (!file) {
+      setError('Select a file to upload as the new version.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setUploadingVersion(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (versionNote.trim()) formData.append('note', versionNote.trim());
+      const res = await apiRequest(`/api/documents/${uuid}/versions`, {
+        method: 'POST',
+        body: formData,
+      });
+      setNotice(`Uploaded version v${res.currentVersion} (${res.originalName}).`);
+      setVersionNote('');
+      if (versionFileRef.current) versionFileRef.current.value = '';
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Version upload failed.');
+    } finally {
+      setUploadingVersion(false);
+    }
+  }
+
+  async function handleAddComment(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setPostingComment(true);
+    try {
+      await apiRequest(`/api/documents/${uuid}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ text: commentText }),
+      });
+      setCommentText('');
+      setNotice('Comment added.');
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Could not add comment.');
+    } finally {
+      setPostingComment(false);
     }
   }
 
@@ -159,7 +215,6 @@ export default function DocumentDetailPage() {
   }
 
   const { document: doc, access } = docData;
-  const canEditMetadata = access.canManage && (user?.role === 'editor' || user?.role === 'admin');
   const now = Date.now();
   const activeShares = shares.filter(
     (s) => !s.revokedAt && (!s.expiresAt || new Date(s.expiresAt).getTime() > now)
@@ -180,15 +235,19 @@ export default function DocumentDetailPage() {
       <div className="card">
         <div className="card-header">
           <div>
-            <h1 className="card-title">{doc.originalName}</h1>
+            <h1 className="card-title">
+              {doc.originalName}{' '}
+              <span className="badge badge-neutral">v{doc.currentVersion || 1}</span>
+            </h1>
             <div className="mono muted">{doc.uuid}</div>
           </div>
 
           <div className="row-actions">
+            {doc.project && <span className="badge badge-info">Project: {doc.project.name}</span>}
             <span className="badge badge-info">
-              Role: {access.effectivePermission.toUpperCase()}
+              Access: {access.effectivePermission.toUpperCase()}
             </span>
-            {access.canManage && (
+            {access.canDelete && (
               <button type="button" className="btn btn-danger btn-sm" onClick={handleDeleteDoc}>
                 Delete Document
               </button>
@@ -197,14 +256,14 @@ export default function DocumentDetailPage() {
         </div>
 
         <div className="muted">
-          Owner: <strong>{doc.owner.name}</strong> ({doc.owner.email}) · Size:{' '}
-          {formatBytes(doc.sizeBytes)} · Type: <code>{doc.mimeType}</code> · Uploaded:{' '}
-          {formatDateTime(doc.createdAt)}
+          Owner: <strong>{doc.owner.name}</strong> ({doc.owner.email}) · Folder:{' '}
+          <code>{doc.folder || '/'}</code> · Size: {formatBytes(doc.sizeBytes)} · Type:{' '}
+          <code>{doc.mimeType}</code> · Uploaded: {formatDateTime(doc.createdAt)}
         </div>
 
-        {canEditMetadata && (
+        {access.canEdit && (
           <form
-            onSubmit={handleRename}
+            onSubmit={handleSaveMetadata}
             style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}
           >
             <input
@@ -213,10 +272,19 @@ export default function DocumentDetailPage() {
               value={renameValue}
               onChange={(e) => setRenameValue(e.target.value)}
               required
-              style={{ flex: '1 1 240px', maxWidth: 380 }}
+              placeholder="Document name"
+              style={{ flex: '2 1 220px', maxWidth: 320 }}
+            />
+            <input
+              type="text"
+              className="input"
+              value={folderValue}
+              onChange={(e) => setFolderValue(e.target.value)}
+              placeholder="/folder"
+              style={{ flex: '1 1 140px', maxWidth: 180 }}
             />
             <button type="submit" className="btn btn-secondary btn-sm" disabled={renaming}>
-              {renaming ? 'Saving…' : 'Rename Document (Editor/Admin)'}
+              {renaming ? 'Saving…' : 'Update Name / Folder'}
             </button>
           </form>
         )}
@@ -232,11 +300,139 @@ export default function DocumentDetailPage() {
         />
       )}
 
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Version History ({doc.versions?.length || 1})</h2>
+        </div>
+
+        {access.canEdit && (
+          <form
+            onSubmit={handleUploadVersion}
+            style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}
+          >
+            <input ref={versionFileRef} type="file" className="input" style={{ flex: '2 1 220px' }} />
+            <input
+              type="text"
+              className="input"
+              placeholder="Version note (optional)"
+              value={versionNote}
+              onChange={(e) => setVersionNote(e.target.value)}
+              style={{ flex: '2 1 200px' }}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={uploadingVersion}>
+              {uploadingVersion ? 'Uploading…' : 'Upload New Version'}
+            </button>
+          </form>
+        )}
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Version</th>
+                <th>File Name</th>
+                <th>Size</th>
+                <th>Uploaded By</th>
+                <th>Note</th>
+                <th>Date</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(doc.versions || []).map((v) => (
+                <tr key={v.versionNumber}>
+                  <td>
+                    <span className="badge badge-neutral">v{v.versionNumber}</span>
+                  </td>
+                  <td>{v.originalName}</td>
+                  <td>{formatBytes(v.sizeBytes)}</td>
+                  <td>{v.uploadedByEmail}</td>
+                  <td>{v.note || '—'}</td>
+                  <td>{formatDateTime(v.createdAt)}</td>
+                  <td>
+                    <div className="row-actions">
+                      <a
+                        className="btn btn-secondary btn-sm"
+                        href={`/api/documents/${doc.uuid}/view?version=${v.versionNumber}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Preview
+                      </a>
+                      {access.canDownload && (
+                        <a
+                          className="btn btn-secondary btn-sm"
+                          href={`/api/documents/${doc.uuid}/download?version=${v.versionNumber}`}
+                        >
+                          Download
+                        </a>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <h2 className="card-title" style={{ marginBottom: 12 }}>
+          Collaboration Comments ({doc.comments?.length || 0})
+        </h2>
+
+        {access.canComment && (
+          <form
+            onSubmit={handleAddComment}
+            style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}
+          >
+            <input
+              type="text"
+              className="input"
+              placeholder="Add a review note or collaboration comment…"
+              required
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              style={{ flex: '1 1 260px' }}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={postingComment}>
+              {postingComment ? 'Posting…' : 'Post Comment'}
+            </button>
+          </form>
+        )}
+
+        {!doc.comments || doc.comments.length === 0 ? (
+          <p className="muted">No comments yet.</p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {doc.comments.map((c, idx) => (
+              <div
+                key={c._id || idx}
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-muted)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <strong>
+                    {c.authorName} ({c.authorEmail})
+                  </strong>
+                  <span className="muted">{formatDateTime(c.createdAt)}</span>
+                </div>
+                <div>{c.text}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {access.canManage && (
         <>
           <div className="card">
             <div className="card-header">
-              <h2 className="card-title">Share & Access Control (Owner / Admin Only)</h2>
+              <h2 className="card-title">Share & Access Control (Owner / Manager / Admin)</h2>
               {activeShares.length > 0 && (
                 <button type="button" className="btn btn-danger btn-sm" onClick={handleRevokeAll}>
                   Revoke All Access ({activeShares.length})

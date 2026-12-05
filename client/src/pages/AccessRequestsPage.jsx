@@ -101,6 +101,7 @@ export default function AccessRequestsPage() {
           >
             <option value="view">View only</option>
             <option value="download">View & Download</option>
+            <option value="edit">Edit Access</option>
           </select>
           <input
             type="text"
@@ -130,6 +131,7 @@ export default function AccessRequestsPage() {
               <thead>
                 <tr>
                   <th>Document</th>
+                  <th>Project</th>
                   <th>Requester</th>
                   <th>Requested</th>
                   <th>Reason</th>
@@ -146,6 +148,7 @@ export default function AccessRequestsPage() {
                       </div>
                       <div className="mono muted">{r.documentUuid}</div>
                     </td>
+                    <td>{r.projectName || <span className="muted">Personal</span>}</td>
                     <td>
                       <div>{r.requester?.name}</div>
                       <div className="muted">
@@ -185,6 +188,13 @@ export default function AccessRequestsPage() {
                             onClick={() => handleDecide(r.id, 'approve', 'download')}
                           >
                             Approve Download
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleDecide(r.id, 'approve', 'edit')}
+                          >
+                            Approve Edit
                           </button>
                           <button
                             type="button"

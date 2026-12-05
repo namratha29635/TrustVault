@@ -53,6 +53,7 @@ export default function LoginPage() {
             >
               <option value="all">Auto-detect account role</option>
               <option value="user">User</option>
+              <option value="manager">Manager</option>
               <option value="editor">Editor</option>
               <option value="viewer">Viewer</option>
               <option value="admin">Admin</option>

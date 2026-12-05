@@ -1,5 +1,6 @@
 import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
+import { Project } from '../models/Project.js';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -15,38 +16,88 @@ export async function findDocumentByUuid(docUuid) {
   return Document.findOne({ uuid: docUuid });
 }
 
-export function canManageDocument(user, doc) {
+export async function findProjectByUuid(projectUuid) {
+  if (!isValidUuid(projectUuid)) {
+    return null;
+  }
+  return Project.findOne({ uuid: projectUuid });
+}
+
+export function getProjectMemberRole(project, userId) {
+  if (!project || !userId) return null;
+  const match = project.members?.find((m) => String(m.userId) === String(userId));
+  return match?.projectRole || null;
+}
+
+export function canManageProject(user, project) {
+  if (!user || !project) return false;
+  if (user.role === 'admin') return true;
+  if (user.role !== 'manager') return false;
+  return getProjectMemberRole(project, user._id) === 'manager';
+}
+
+export function canManageDocument(user, doc, project = null) {
   if (!user || !doc) return false;
-  return doc.ownerId.equals(user._id) || user.role === 'admin';
+  if (doc.ownerId.equals(user._id) || user.role === 'admin') return true;
+  if (project && canManageProject(user, project)) return true;
+  const override = doc.permissionOverrides?.find((p) => String(p.userId) === String(user._id));
+  return Boolean(override?.share || override?.delete);
 }
 
 /**
  * Central server-side authorization decision for document access.
- * Queries live DocumentShare state on every call so revocation is immediate.
+ * Queries live DocumentShare, Project membership, and Document permissionOverrides on every call.
  */
 export async function resolveDocumentAccess(user, doc) {
-  if (!user || !doc) {
-    return {
-      isOwner: false,
-      isAdmin: false,
-      canView: false,
-      canDownload: false,
-      canManage: false,
-      effectivePermission: 'none',
-      activeShare: null,
-    };
-  }
+  const denied = {
+    isOwner: false,
+    isAdmin: false,
+    isProjectManager: false,
+    projectRole: null,
+    canView: false,
+    canDownload: false,
+    canEdit: false,
+    canShare: false,
+    canDelete: false,
+    canComment: false,
+    canManage: false,
+    effectivePermission: 'none',
+    activeShare: null,
+  };
+
+  if (!user || !doc) return denied;
 
   const isOwner = doc.ownerId.equals(user._id);
   const isAdmin = user.role === 'admin';
-  const canManage = isOwner || isAdmin;
+
+  let project = null;
+  let projectRole = null;
+  if (doc.projectId) {
+    project = await Project.findOne({ _id: doc.projectId, status: 'active' }).lean();
+    projectRole = getProjectMemberRole(project, user._id);
+  }
+
+  const isProjectManager = user.role === 'manager' && projectRole === 'manager';
+  const override =
+    doc.permissionOverrides?.find((p) => String(p.userId) === String(user._id)) || null;
 
   if (isOwner) {
+    const canEdit =
+      user.role === 'editor' ||
+      user.role === 'manager' ||
+      user.role === 'admin' ||
+      Boolean(override?.edit);
     return {
       isOwner: true,
       isAdmin,
+      isProjectManager,
+      projectRole,
       canView: true,
       canDownload: true,
+      canEdit,
+      canShare: true,
+      canDelete: true,
+      canComment: canEdit || user.role === 'user',
       canManage: true,
       effectivePermission: 'owner',
       activeShare: null,
@@ -61,25 +112,47 @@ export async function resolveDocumentAccess(user, doc) {
     $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
   });
 
-  if (!activeShare) {
-    return {
-      isOwner: false,
-      isAdmin,
-      canView: false,
-      canDownload: false,
-      canManage,
-      effectivePermission: 'none',
-      activeShare: null,
-    };
-  }
+  const canShare = isAdmin || isProjectManager || Boolean(override?.share);
+  const canDelete = isAdmin || isProjectManager || Boolean(override?.delete);
+  const canManage = isAdmin || isProjectManager || canShare || canDelete;
+
+  const canView =
+    Boolean(activeShare) || Boolean(override?.view) || Boolean(projectRole);
+
+  // Viewers NEVER download unless explicit download permission is granted (G3)
+  const canDownload =
+    activeShare?.permission === 'download' ||
+    Boolean(override?.download) ||
+    projectRole === 'manager' ||
+    projectRole === 'editor';
+
+  const canEdit =
+    user.role !== 'viewer' &&
+    (Boolean(override?.edit) || projectRole === 'editor' || projectRole === 'manager');
+
+  const canComment =
+    user.role !== 'viewer' &&
+    (canEdit || (canView && (user.role === 'editor' || user.role === 'manager')));
+
+  let effectivePermission = 'none';
+  if (isProjectManager) effectivePermission = 'manager';
+  else if (canEdit) effectivePermission = 'edit';
+  else if (canDownload) effectivePermission = 'download';
+  else if (canView) effectivePermission = 'view';
 
   return {
     isOwner: false,
     isAdmin,
-    canView: true,
-    canDownload: activeShare.permission === 'download',
+    isProjectManager,
+    projectRole,
+    canView,
+    canDownload,
+    canEdit,
+    canShare,
+    canDelete,
+    canComment,
     canManage,
-    effectivePermission: activeShare.permission,
+    effectivePermission,
     activeShare,
   };
 }

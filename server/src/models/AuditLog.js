@@ -3,9 +3,12 @@ import mongoose from 'mongoose';
 export const AUDIT_ACTIONS = Object.freeze([
   'REGISTER',
   'LOGIN',
+  'LOGIN_FAILED',
   'LOGOUT',
   'UPLOAD',
   'UPDATE_DOCUMENT',
+  'DOCUMENT_VERSION_UPLOAD',
+  'DOCUMENT_COMMENT',
   'SHARE',
   'REVOKE',
   'VIEW',
@@ -15,6 +18,14 @@ export const AUDIT_ACTIONS = Object.freeze([
   'ACCESS_APPROVED',
   'ACCESS_DENIED_REQUEST',
   'ROLE_CHANGE',
+  'USER_CREATED',
+  'USER_UPDATED',
+  'USER_STATUS_CHANGE',
+  'PROJECT_CREATED',
+  'PROJECT_UPDATED',
+  'PROJECT_MEMBER_UPDATED',
+  'PERMISSION_UPDATED',
+  'SECURITY_EVENT_REVIEWED',
   'ACCESS_DENIED',
 ]);
 
@@ -28,7 +39,7 @@ const auditLogSchema = new mongoose.Schema(
     actorId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      default: null,
       index: true,
     },
     actorEmail: {
@@ -73,8 +84,13 @@ const auditLogSchema = new mongoose.Schema(
     },
     permission: {
       type: String,
-      enum: ['view', 'download', null],
+      enum: ['view', 'download', 'edit', null],
       default: null,
+    },
+    projectUuid: {
+      type: String,
+      default: null,
+      index: true,
     },
     details: {
       type: String,

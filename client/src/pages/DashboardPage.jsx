@@ -7,6 +7,9 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const [query, setQuery] = useState('');
   const [myDocs, setMyDocs] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [selectedProjectUuid, setSelectedProjectUuid] = useState('');
+  const [folder, setFolder] = useState('/');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -16,8 +19,19 @@ export default function DashboardPage() {
   async function loadDocuments() {
     setError('');
     try {
-      const mineRes = await apiRequest('/api/documents/mine');
+      const [mineRes, projRes] = await Promise.all([
+        apiRequest('/api/documents/mine'),
+        apiRequest('/api/projects'),
+      ]);
       setMyDocs(mineRes.documents);
+      setProjects(
+        (projRes.projects || []).filter(
+          (p) =>
+            user?.role === 'admin' ||
+            p.myProjectRole === 'manager' ||
+            p.myProjectRole === 'editor'
+        )
+      );
     } catch (err) {
       setError(err.message || 'Failed to load documents.');
     } finally {
@@ -43,11 +57,17 @@ export default function DashboardPage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      if (selectedProjectUuid) {
+        formData.append('projectUuid', selectedProjectUuid);
+      }
+      if (folder.trim()) {
+        formData.append('folder', folder.trim());
+      }
       const res = await apiRequest('/api/documents', {
         method: 'POST',
         body: formData,
       });
-      setNotice(`Uploaded "${res.document.originalName}" (private by default).`);
+      setNotice(`Uploaded "${res.document.originalName}" (v${res.document.currentVersion || 1}).`);
       if (fileInputRef.current) fileInputRef.current.value = '';
       await loadDocuments();
     } catch (err) {
@@ -77,7 +97,8 @@ export default function DashboardPage() {
     (d) =>
       !normalizedQuery ||
       d.originalName.toLowerCase().includes(normalizedQuery) ||
-      d.uuid.toLowerCase().includes(normalizedQuery)
+      d.uuid.toLowerCase().includes(normalizedQuery) ||
+      (d.project?.name || '').toLowerCase().includes(normalizedQuery)
   );
 
   return (
@@ -98,15 +119,40 @@ export default function DashboardPage() {
         {user?.role === 'viewer' ? (
           <div className="alert alert-info" style={{ marginBottom: 0 }}>
             Your account role is <strong>VIEWER</strong> (read-only). Uploading is disabled on the
-            server; open <strong>Shared With Me</strong> from the left sidebar to inspect files
-            shared with you.
+            server; open <strong>Shared With Me</strong> or <strong>Viewer Portal</strong> from the
+            left sidebar to inspect authorized files.
           </div>
         ) : (
           <form
             onSubmit={handleUpload}
-            style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}
+            style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
           >
-            <input ref={fileInputRef} type="file" className="input" style={{ flex: '1 1 280px' }} />
+            <input ref={fileInputRef} type="file" className="input" style={{ flex: '2 1 240px' }} />
+            {projects.length > 0 && (
+              <select
+                className="select"
+                value={selectedProjectUuid}
+                onChange={(e) => setSelectedProjectUuid(e.target.value)}
+                style={{ flex: '1 1 180px' }}
+                aria-label="Target Project"
+              >
+                <option value="">Personal Vault (Private)</option>
+                {projects.map((p) => (
+                  <option key={p.uuid} value={p.uuid}>
+                    Project: {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              type="text"
+              className="input"
+              value={folder}
+              onChange={(e) => setFolder(e.target.value)}
+              placeholder="Folder (e.g. /contracts)"
+              style={{ flex: '1 1 140px', maxWidth: 180 }}
+              aria-label="Folder"
+            />
             <button type="submit" className="btn btn-primary" disabled={uploading}>
               {uploading ? 'Uploading…' : 'Upload Privately'}
             </button>
@@ -127,7 +173,7 @@ export default function DashboardPage() {
           <input
             type="search"
             className="input"
-            placeholder="Filter by filename or UUID…"
+            placeholder="Filter by filename, UUID, or project…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ width: 'auto', minWidth: 240 }}
@@ -148,6 +194,7 @@ export default function DashboardPage() {
               <thead>
                 <tr>
                   <th>Document</th>
+                  <th>Project / Folder</th>
                   <th>Size</th>
                   <th>Sharing</th>
                   <th>Uploaded</th>
@@ -159,9 +206,18 @@ export default function DashboardPage() {
                   <tr key={doc.uuid}>
                     <td>
                       <div>
-                        <strong>{doc.originalName}</strong>
+                        <strong>{doc.originalName}</strong>{' '}
+                        <span className="badge badge-neutral">v{doc.currentVersion || 1}</span>
                       </div>
                       <div className="mono muted">{doc.uuid}</div>
+                    </td>
+                    <td>
+                      {doc.project ? (
+                        <span className="badge badge-info">{doc.project.name}</span>
+                      ) : (
+                        <span className="muted">Personal</span>
+                      )}
+                      <div className="mono muted">{doc.folder || '/'}</div>
                     </td>
                     <td>{formatBytes(doc.sizeBytes)}</td>
                     <td>
