@@ -3,6 +3,18 @@ import { Link } from 'react-router-dom';
 import { apiRequest, formatDateTime } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
+function formatWorkStatus(status) {
+  if (status === 'in_progress') return 'In Process';
+  if (status === 'submitted') return 'Submitted';
+  return 'Not Started';
+}
+
+function workStatusBadgeClass(status) {
+  if (status === 'submitted') return 'badge-success';
+  if (status === 'in_progress') return 'badge-info';
+  return 'badge-neutral';
+}
+
 export default function AdminProjectsPage() {
   const { showFlash } = useAuth();
   const [projects, setProjects] = useState([]);
@@ -13,8 +25,11 @@ export default function AdminProjectsPage() {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [projectDeadline, setProjectDeadline] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
-  const [memberRole, setMemberRole] = useState('manager');
+  const [memberRole, setMemberRole] = useState('editor');
+  const [memberDeadline, setMemberDeadline] = useState('');
+  const [assignmentNote, setAssignmentNote] = useState('');
 
   async function loadProjects() {
     setError('');
@@ -59,11 +74,16 @@ export default function AdminProjectsPage() {
     try {
       const res = await apiRequest('/api/projects', {
         method: 'POST',
-        body: JSON.stringify({ name, description }),
+        body: JSON.stringify({
+          name,
+          description,
+          deadline: projectDeadline ? new Date(projectDeadline).toISOString() : null,
+        }),
       });
       showFlash(`Created project "${res.project.name}".`, 'success');
       setName('');
       setDescription('');
+      setProjectDeadline('');
       await loadProjects();
       setSelectedUuid(res.project.uuid);
     } catch (err) {
@@ -78,10 +98,17 @@ export default function AdminProjectsPage() {
     try {
       await apiRequest(`/api/projects/${selectedUuid}/members`, {
         method: 'POST',
-        body: JSON.stringify({ email: memberEmail, projectRole: memberRole }),
+        body: JSON.stringify({
+          email: memberEmail,
+          projectRole: memberRole,
+          deadline: memberDeadline ? new Date(memberDeadline).toISOString() : undefined,
+          assignmentNote,
+        }),
       });
       showFlash(`Assigned ${memberEmail} as ${memberRole}.`, 'success');
       setMemberEmail('');
+      setMemberDeadline('');
+      setAssignmentNote('');
       await loadProjects();
       await loadDetail(selectedUuid);
     } catch (err) {
@@ -146,7 +173,15 @@ export default function AdminProjectsPage() {
             placeholder="Description (optional)"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            style={{ flex: '2 1 260px' }}
+            style={{ flex: '2 1 220px' }}
+          />
+          <input
+            type="datetime-local"
+            className="input"
+            title="Optional project deadline"
+            value={projectDeadline}
+            onChange={(e) => setProjectDeadline(e.target.value)}
+            style={{ flex: '1 1 190px' }}
           />
           <button type="submit" className="btn btn-primary">
             + Create Project
@@ -169,6 +204,7 @@ export default function AdminProjectsPage() {
                 <tr>
                   <th>Project</th>
                   <th>Status</th>
+                  <th>Deadline</th>
                   <th>Members</th>
                   <th>Documents</th>
                   <th>Created</th>
@@ -191,6 +227,7 @@ export default function AdminProjectsPage() {
                         {p.status}
                       </span>
                     </td>
+                    <td>{p.deadline ? formatDateTime(p.deadline) : 'No deadline'}</td>
                     <td>{p.memberCount}</td>
                     <td>{p.documentCount}</td>
                     <td>{formatDateTime(p.createdAt)}</td>
@@ -243,12 +280,28 @@ export default function AdminProjectsPage() {
               className="select"
               value={memberRole}
               onChange={(e) => setMemberRole(e.target.value)}
-              style={{ flex: '1 1 150px' }}
+              style={{ flex: '1 1 130px' }}
             >
-              <option value="manager">Manager</option>
               <option value="editor">Editor</option>
               <option value="viewer">Viewer</option>
+              <option value="manager">Manager</option>
             </select>
+            <input
+              type="datetime-local"
+              className="input"
+              title="Optional member deadline"
+              value={memberDeadline}
+              onChange={(e) => setMemberDeadline(e.target.value)}
+              style={{ flex: '1 1 180px' }}
+            />
+            <input
+              type="text"
+              className="input"
+              placeholder="Assignment instructions (optional)"
+              value={assignmentNote}
+              onChange={(e) => setAssignmentNote(e.target.value)}
+              style={{ flex: '2 1 200px' }}
+            />
             <button type="submit" className="btn btn-primary btn-sm">
               Assign to Project
             </button>
@@ -261,7 +314,9 @@ export default function AdminProjectsPage() {
                   <th>Member</th>
                   <th>Email</th>
                   <th>Project Role</th>
-                  <th>Account Role</th>
+                  <th>Work Status</th>
+                  <th>Deadline</th>
+                  <th>Status Note</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -273,7 +328,13 @@ export default function AdminProjectsPage() {
                     <td>
                       <span className="badge badge-info">{m.projectRole}</span>
                     </td>
-                    <td>{m.accountRole}</td>
+                    <td>
+                      <span className={`badge ${workStatusBadgeClass(m.workStatus)}`}>
+                        {formatWorkStatus(m.workStatus)}
+                      </span>
+                    </td>
+                    <td>{m.deadline ? formatDateTime(m.deadline) : '—'}</td>
+                    <td>{m.statusNote || m.assignmentNote || '—'}</td>
                     <td>
                       <button
                         type="button"

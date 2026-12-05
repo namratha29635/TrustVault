@@ -226,6 +226,7 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
         createdAt: s.documentId.createdAt,
         permission: s.permission,
         shareToken: s.shareToken,
+        personalMessage: s.message || '',
         sharedAt: s.createdAt,
         expiresAt: s.expiresAt || null,
         owner: s.ownerId

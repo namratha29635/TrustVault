@@ -13,6 +13,35 @@ const projectMemberSchema = new mongoose.Schema(
       enum: ['manager', 'editor', 'viewer'],
       required: true,
     },
+    workStatus: {
+      type: String,
+      enum: ['not_started', 'in_progress', 'submitted'],
+      default: 'not_started',
+    },
+    deadline: {
+      type: Date,
+      default: null,
+    },
+    assignmentNote: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: '',
+    },
+    statusNote: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: '',
+    },
+    statusUpdatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    submittedAt: {
+      type: Date,
+      default: null,
+    },
     addedAt: {
       type: Date,
       default: Date.now,
@@ -47,6 +76,10 @@ const projectSchema = new mongoose.Schema(
       enum: ['active', 'archived'],
       default: 'active',
       index: true,
+    },
+    deadline: {
+      type: Date,
+      default: null,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

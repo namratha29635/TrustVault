@@ -15,6 +15,25 @@ import { recordAccessViolationSecurityEvent } from '../services/securityEventSer
 import { notifyUser } from '../services/notificationService.js';
 
 const router = express.Router();
+const VALID_WORK_STATUSES = new Set(['not_started', 'in_progress', 'submitted']);
+
+function parseOptionalDate(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return { ok: false, value: null };
+  return { ok: true, value: parsed };
+}
+
+function formatWorkStatusLabel(status) {
+  if (status === 'in_progress') return 'In Process';
+  if (status === 'submitted') return 'Submitted';
+  return 'Not Started';
+}
+
+function getCallerMembership(project, userId) {
+  if (!project || !userId) return null;
+  return project.members?.find((m) => String(m.userId?._id || m.userId) === String(userId)) || null;
+}
 
 // List projects visible to current user (Admin sees all; others see only assigned projects)
 router.get('/', requireAuth, async (req, res, next) => {
@@ -36,28 +55,43 @@ router.get('/', requireAuth, async (req, res, next) => {
     const docCountMap = new Map(docCounts.map((d) => [String(d._id), d.count]));
 
     return res.status(200).json({
-      projects: projects.map((p) => ({
-        id: p._id,
-        uuid: p.uuid,
-        name: p.name,
-        description: p.description,
-        status: p.status,
-        createdAt: p.createdAt,
-        myProjectRole: getProjectMemberRole(p, req.user._id),
-        documentCount: docCountMap.get(String(p._id)) || 0,
-        memberCount: p.members.length,
-        members: p.members
-          .filter((m) => m.userId)
-          .map((m) => ({
-            userId: m.userId._id,
-            name: m.userId.name,
-            email: m.userId.email,
-            accountRole: m.userId.role,
-            status: m.userId.status,
-            projectRole: m.projectRole,
-            addedAt: m.addedAt,
-          })),
-      })),
+      projects: projects.map((p) => {
+        const myMembership = getCallerMembership(p, req.user._id);
+        return {
+          id: p._id,
+          uuid: p.uuid,
+          name: p.name,
+          description: p.description,
+          status: p.status,
+          deadline: p.deadline || null,
+          createdAt: p.createdAt,
+          myProjectRole: myMembership?.projectRole || null,
+          myWorkStatus: myMembership?.workStatus || 'not_started',
+          myDeadline: myMembership?.deadline || p.deadline || null,
+          myAssignmentNote: myMembership?.assignmentNote || '',
+          myStatusNote: myMembership?.statusNote || '',
+          mySubmittedAt: myMembership?.submittedAt || null,
+          documentCount: docCountMap.get(String(p._id)) || 0,
+          memberCount: p.members.length,
+          members: p.members
+            .filter((m) => m.userId)
+            .map((m) => ({
+              userId: m.userId._id,
+              name: m.userId.name,
+              email: m.userId.email,
+              accountRole: m.userId.role,
+              status: m.userId.status,
+              projectRole: m.projectRole,
+              workStatus: m.workStatus || 'not_started',
+              deadline: m.deadline || p.deadline || null,
+              assignmentNote: m.assignmentNote || '',
+              statusNote: m.statusNote || '',
+              statusUpdatedAt: m.statusUpdatedAt || m.addedAt,
+              submittedAt: m.submittedAt || null,
+              addedAt: m.addedAt,
+            })),
+        };
+      }),
     });
   } catch (err) {
     return next(err);
@@ -71,9 +105,13 @@ router.post('/', requireAuth, requireRoles('admin'), async (req, res, next) => {
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 500) : '';
     const initialMembers = Array.isArray(req.body?.members) ? req.body.members : [];
+    const deadlineCheck = parseOptionalDate(req.body?.deadline);
 
     if (name.length < 2 || name.length > 120) {
       return res.status(400).json({ error: 'Project name must be between 2 and 120 characters.' });
+    }
+    if (!deadlineCheck.ok) {
+      return res.status(400).json({ error: 'Invalid project deadline date.' });
     }
 
     const members = [];
@@ -84,12 +122,17 @@ router.post('/', requireAuth, requireRoles('admin'), async (req, res, next) => {
       const uid = String(item.userId);
       if (seen.has(uid)) continue;
       seen.add(uid);
-      members.push({ userId: item.userId, projectRole: item.projectRole });
+      members.push({
+        userId: item.userId,
+        projectRole: item.projectRole,
+        deadline: deadlineCheck.value,
+      });
     }
 
     const project = await Project.create({
       name,
       description,
+      deadline: deadlineCheck.value,
       createdBy: req.user._id,
       members,
     });
@@ -99,7 +142,7 @@ router.post('/', requireAuth, requireRoles('admin'), async (req, res, next) => {
       actorEmail: req.user.email,
       action: 'PROJECT_CREATED',
       projectUuid: project.uuid,
-      details: `Created project "${project.name}"`,
+      details: `Created project "${project.name}"${deadlineCheck.value ? ` (deadline ${deadlineCheck.value.toISOString()})` : ''}`,
       ipAddress: getClientIp(req),
     });
 
@@ -110,6 +153,7 @@ router.post('/', requireAuth, requireRoles('admin'), async (req, res, next) => {
         name: project.name,
         description: project.description,
         status: project.status,
+        deadline: project.deadline || null,
         createdAt: project.createdAt,
       },
     });
@@ -153,6 +197,8 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
       .populate('ownerId', 'name email')
       .lean();
 
+    const myMembership = getCallerMembership(project, req.user._id);
+
     return res.status(200).json({
       project: {
         id: project._id,
@@ -160,9 +206,15 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
         name: project.name,
         description: project.description,
         status: project.status,
+        deadline: project.deadline || null,
         createdAt: project.createdAt,
         canManage: canManageProject(req.user, project),
         myProjectRole: memberRole,
+        myWorkStatus: myMembership?.workStatus || 'not_started',
+        myDeadline: myMembership?.deadline || project.deadline || null,
+        myAssignmentNote: myMembership?.assignmentNote || '',
+        myStatusNote: myMembership?.statusNote || '',
+        mySubmittedAt: myMembership?.submittedAt || null,
         members: project.members
           .filter((m) => m.userId)
           .map((m) => ({
@@ -172,6 +224,12 @@ router.get('/:uuid', requireAuth, async (req, res, next) => {
             accountRole: m.userId.role,
             status: m.userId.status,
             projectRole: m.projectRole,
+            workStatus: m.workStatus || 'not_started',
+            deadline: m.deadline || project.deadline || null,
+            assignmentNote: m.assignmentNote || '',
+            statusNote: m.statusNote || '',
+            statusUpdatedAt: m.statusUpdatedAt || m.addedAt,
+            submittedAt: m.submittedAt || null,
             addedAt: m.addedAt,
           })),
       },
@@ -233,6 +291,14 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
       project.status = req.body.status;
     }
 
+    if (req.body?.deadline !== undefined) {
+      const deadlineCheck = parseOptionalDate(req.body.deadline);
+      if (!deadlineCheck.ok) {
+        return res.status(400).json({ error: 'Invalid deadline date.' });
+      }
+      project.deadline = deadlineCheck.value;
+    }
+
     await project.save();
 
     await recordAudit({
@@ -251,6 +317,7 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
         name: project.name,
         description: project.description,
         status: project.status,
+        deadline: project.deadline || null,
       },
     });
   } catch (err) {
@@ -280,12 +347,20 @@ router.post('/:uuid/members', requireAuth, async (req, res, next) => {
 
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const projectRole = req.body?.projectRole;
+    const deadlineCheck = parseOptionalDate(req.body?.deadline);
+    const assignmentNote =
+      typeof req.body?.assignmentNote === 'string'
+        ? req.body.assignmentNote.trim().slice(0, 500)
+        : '';
 
     if (!email) {
       return res.status(400).json({ error: 'Member email is required.' });
     }
     if (!['manager', 'editor', 'viewer'].includes(projectRole)) {
       return res.status(400).json({ error: 'Project role must be manager, editor, or viewer.' });
+    }
+    if (!deadlineCheck.ok) {
+      return res.status(400).json({ error: 'Invalid deadline date.' });
     }
 
     if (req.user.role !== 'admin' && projectRole === 'manager') {
@@ -310,11 +385,22 @@ router.post('/:uuid/members', requireAuth, async (req, res, next) => {
     const existing = project.members.find((m) => String(m.userId) === String(targetUser._id));
     if (existing) {
       existing.projectRole = projectRole;
+      if (req.body?.deadline !== undefined) existing.deadline = deadlineCheck.value;
+      if (assignmentNote) existing.assignmentNote = assignmentNote;
     } else {
-      project.members.push({ userId: targetUser._id, projectRole });
+      project.members.push({
+        userId: targetUser._id,
+        projectRole,
+        workStatus: 'not_started',
+        deadline: deadlineCheck.value || project.deadline || null,
+        assignmentNote,
+      });
     }
 
     await project.save();
+
+    const effectiveDeadline =
+      (existing ? existing.deadline : deadlineCheck.value || project.deadline) || null;
 
     await recordAudit({
       actorId: req.user._id,
@@ -322,19 +408,113 @@ router.post('/:uuid/members', requireAuth, async (req, res, next) => {
       action: 'PROJECT_MEMBER_UPDATED',
       projectUuid: project.uuid,
       targetUser,
-      details: `Assigned ${targetUser.email} as ${projectRole} in project "${project.name}"`,
+      details: `Assigned ${targetUser.email} as ${projectRole} in project "${project.name}"${effectiveDeadline ? ` (deadline ${effectiveDeadline.toISOString()})` : ''}`,
       ipAddress: getClientIp(req),
     });
 
     await notifyUser({
       userId: targetUser._id,
       email: targetUser.email,
-      type: 'ROLE_CHANGED',
-      title: `Added to project "${project.name}" (${projectRole})`,
-      message: `${req.user.email} assigned you as "${projectRole}" on project "${project.name}".`,
+      type: 'PROJECT_ASSIGNED',
+      title: `Assigned to project "${project.name}" (${projectRole})`.slice(0, 140),
+      message: `${req.user.name} (${req.user.email}) assigned you to project "${project.name}" as ${projectRole}.${
+        effectiveDeadline ? ` Deadline: ${effectiveDeadline.toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''
+      }${assignmentNote ? ` Instructions: "${assignmentNote}"` : ''}`.slice(0, 500),
+      projectUuid: project.uuid,
+      senderId: req.user._id,
+      senderEmail: req.user.email,
+      senderName: req.user.name,
     });
 
     return res.status(200).json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Assigned member (User, Editor, Viewer, Manager) updates their project deliverable status & notifies Admin/Manager
+router.patch('/:uuid/my-status', requireAuth, async (req, res, next) => {
+  try {
+    const project = await findProjectByUuid(req.params.uuid);
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+
+    const membership = project.members.find((m) => String(m.userId) === String(req.user._id));
+    if (!membership && req.user.role !== 'admin') {
+      return res.status(403).json({ error: 'You are not assigned to this project.' });
+    }
+
+    const workStatus =
+      typeof req.body?.workStatus === 'string' ? req.body.workStatus.trim() : '';
+    const statusNote =
+      typeof req.body?.statusNote === 'string' ? req.body.statusNote.trim().slice(0, 500) : '';
+
+    if (!VALID_WORK_STATUSES.has(workStatus)) {
+      return res
+        .status(400)
+        .json({ error: 'Status must be not_started, in_progress, or submitted.' });
+    }
+
+    if (membership) {
+      membership.workStatus = workStatus;
+      membership.statusNote = statusNote;
+      membership.statusUpdatedAt = new Date();
+      membership.submittedAt = workStatus === 'submitted' ? new Date() : null;
+      await project.save();
+    }
+
+    const label = formatWorkStatusLabel(workStatus);
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'PROJECT_STATUS_UPDATED',
+      projectUuid: project.uuid,
+      details: `Updated project "${project.name}" work status to ${label}${statusNote ? `: ${statusNote}` : ''}`,
+      ipAddress: getClientIp(req),
+    });
+
+    // Notify all active Admins + Project Managers assigned to this project (saved in Notification History)
+    const managerIds = project.members
+      .filter((m) => m.projectRole === 'manager')
+      .map((m) => m.userId);
+    const recipients = await User.find({
+      status: 'active',
+      $or: [
+        { role: 'admin' },
+        { _id: { $in: managerIds } },
+        ...(project.createdBy ? [{ _id: project.createdBy }] : []),
+      ],
+    })
+      .select('_id email')
+      .lean();
+
+    const seen = new Set();
+    for (const r of recipients) {
+      const rid = String(r._id);
+      if (seen.has(rid) || rid === String(req.user._id)) continue;
+      seen.add(rid);
+      await notifyUser({
+        userId: r._id,
+        email: r.email,
+        type: 'PROJECT_STATUS_UPDATED',
+        title: `Project "${project.name}": ${label}`.slice(0, 140),
+        message: `${req.user.name} (${req.user.email}) updated project "${project.name}" status to ${label}.${
+          statusNote ? ` Note: "${statusNote}"` : ''
+        }`.slice(0, 500),
+        projectUuid: project.uuid,
+        senderId: req.user._id,
+        senderEmail: req.user.email,
+        senderName: req.user.name,
+      });
+    }
+
+    return res.status(200).json({
+      workStatus,
+      label,
+      statusNote,
+      submittedAt: membership?.submittedAt || null,
+    });
   } catch (err) {
     return next(err);
   }

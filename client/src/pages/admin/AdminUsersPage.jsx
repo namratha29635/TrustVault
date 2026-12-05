@@ -3,6 +3,18 @@ import { apiRequest, formatDateTime } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import CreateUserModal from './CreateUserModal.jsx';
 
+function formatWorkStatus(status) {
+  if (status === 'in_progress') return 'In Process';
+  if (status === 'submitted') return 'Submitted';
+  return 'Not Started';
+}
+
+function workStatusBadgeClass(status) {
+  if (status === 'submitted') return 'badge-success';
+  if (status === 'in_progress') return 'badge-info';
+  return 'badge-neutral';
+}
+
 export default function AdminUsersPage() {
   const { user, showFlash } = useAuth();
   const [users, setUsers] = useState([]);
@@ -21,6 +33,13 @@ export default function AdminUsersPage() {
   const [inviteInfo, setInviteInfo] = useState('');
   const [detailData, setDetailData] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
+  const [assignTarget, setAssignTarget] = useState(null);
+  const [assignForm, setAssignForm] = useState({
+    projectUuid: '',
+    projectRole: 'editor',
+    deadline: '',
+    assignmentNote: '',
+  });
   const [editForm, setEditForm] = useState({
     name: '',
     email: '',
@@ -120,6 +139,40 @@ export default function AdminUsersPage() {
       await loadUsers(page);
     } catch (err) {
       setError(err.message || 'Could not update role.');
+    }
+  }
+
+  function openAssignProjectModal(u) {
+    setAssignTarget(u);
+    const defaultRole =
+      u.role === 'manager' ? 'manager' : u.role === 'viewer' ? 'viewer' : 'editor';
+    setAssignForm({
+      projectUuid: projects[0]?.uuid || '',
+      projectRole: defaultRole,
+      deadline: '',
+      assignmentNote: '',
+    });
+  }
+
+  async function handleAssignProjectSubmit(e) {
+    e.preventDefault();
+    if (!assignTarget) return;
+    setError('');
+    try {
+      const res = await apiRequest(`/api/admin/users/${assignTarget.id}/assign-project`, {
+        method: 'POST',
+        body: JSON.stringify({
+          projectUuid: assignForm.projectUuid,
+          projectRole: assignForm.projectRole,
+          deadline: assignForm.deadline ? new Date(assignForm.deadline).toISOString() : null,
+          assignmentNote: assignForm.assignmentNote,
+        }),
+      });
+      showFlash(res.message, 'success');
+      setAssignTarget(null);
+      await loadUsers(page);
+    } catch (err) {
+      setError(err.message || 'Could not assign project.');
     }
   }
 
@@ -259,12 +312,39 @@ export default function AdminUsersPage() {
                         {(u.assignedProjects || []).length === 0 ? (
                           <span className="muted">None</span>
                         ) : (
-                          u.assignedProjects.map((p) => p.name).join(', ')
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {u.assignedProjects.map((p) => (
+                              <div key={p.uuid} style={{ fontSize: '0.84rem' }}>
+                                <strong>{p.name}</strong> ({p.projectRole}){' '}
+                                <span className={`badge ${workStatusBadgeClass(p.workStatus)}`}>
+                                  {formatWorkStatus(p.workStatus)}
+                                </span>
+                                {p.deadline && (
+                                  <span className="muted" style={{ marginLeft: 4 }}>
+                                    · Due {formatDateTime(p.deadline)}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </td>
                       <td>{formatDateTime(u.createdAt)}</td>
                       <td>
                         <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openAssignProjectModal(u)}
+                            disabled={projects.length === 0}
+                            title={
+                              projects.length === 0
+                                ? 'Create a project first in Projects'
+                                : 'Assign a project with role & deadline'
+                            }
+                          >
+                            Assign Project
+                          </button>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -489,10 +569,15 @@ export default function AdminUsersPage() {
             {detailData.user.assignedProjects.length === 0 ? (
               <p className="muted">No assigned projects.</p>
             ) : (
-              <ul>
+            <ul>
                 {detailData.user.assignedProjects.map((p) => (
                   <li key={p.uuid}>
-                    {p.name} ({p.projectRole})
+                    <strong>{p.name}</strong> ({p.projectRole}) —{' '}
+                    <span className={`badge ${workStatusBadgeClass(p.workStatus)}`}>
+                      {formatWorkStatus(p.workStatus)}
+                    </span>
+                    {p.deadline ? ` · Due ${formatDateTime(p.deadline)}` : ''}
+                    {p.statusNote ? ` · Note: "${p.statusNote}"` : ''}
                   </li>
                 ))}
               </ul>
@@ -510,6 +595,100 @@ export default function AdminUsersPage() {
                 ))}
               </ul>
             )}
+          </div>
+        </div>
+      )}
+
+      {assignTarget && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="card-header">
+              <h2 className="card-title">Assign Project to {assignTarget.name}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setAssignTarget(null)}
+              >
+                Close
+              </button>
+            </div>
+            <p className="muted" style={{ marginTop: 0 }}>
+              Account: <strong>{assignTarget.email}</strong> ({assignTarget.role}). Assign them to a
+              project with an explicit project permission, optional deadline, and instructions.
+            </p>
+            <form onSubmit={handleAssignProjectSubmit}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="ap-project">
+                  Select Project
+                </label>
+                <select
+                  id="ap-project"
+                  className="select"
+                  required
+                  value={assignForm.projectUuid}
+                  onChange={(e) => setAssignForm({ ...assignForm, projectUuid: e.target.value })}
+                >
+                  {projects.map((p) => (
+                    <option key={p.uuid} value={p.uuid}>
+                      {p.name} ({p.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="ap-role">
+                  Project Permission / Role
+                </label>
+                <select
+                  id="ap-role"
+                  className="select"
+                  value={assignForm.projectRole}
+                  onChange={(e) => setAssignForm({ ...assignForm, projectRole: e.target.value })}
+                >
+                  <option value="editor">Editor (Upload, Edit, Version & Complete Work)</option>
+                  <option value="viewer">Viewer (Read-Only Access)</option>
+                  <option value="manager">Manager (Manage Project Members & Review)</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="ap-deadline">
+                  Deadline (Optional)
+                </label>
+                <input
+                  id="ap-deadline"
+                  type="datetime-local"
+                  className="input"
+                  value={assignForm.deadline}
+                  onChange={(e) => setAssignForm({ ...assignForm, deadline: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="ap-note">
+                  Instructions / Message for Assignee (Optional)
+                </label>
+                <input
+                  id="ap-note"
+                  type="text"
+                  className="input"
+                  maxLength={500}
+                  placeholder="e.g. Review contract documents and mark Submitted by Friday"
+                  value={assignForm.assignmentNote}
+                  onChange={(e) => setAssignForm({ ...assignForm, assignmentNote: e.target.value })}
+                />
+              </div>
+              <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setAssignTarget(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Assign & Notify User
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

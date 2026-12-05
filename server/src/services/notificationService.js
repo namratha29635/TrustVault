@@ -93,6 +93,10 @@ export async function notifyUser({
   title,
   message,
   documentUuid = null,
+  projectUuid = null,
+  senderId = null,
+  senderEmail = null,
+  senderName = null,
   sendEmail = true,
 }) {
   const emailStatus = sendEmail
@@ -109,6 +113,10 @@ export async function notifyUser({
     title,
     message,
     documentUuid,
+    projectUuid,
+    senderId,
+    senderEmail,
+    senderName,
     emailStatus,
   });
 
@@ -118,6 +126,9 @@ export async function notifyUser({
     title: doc.title,
     message: doc.message,
     documentUuid: doc.documentUuid,
+    projectUuid: doc.projectUuid,
+    senderEmail: doc.senderEmail,
+    senderName: doc.senderName,
     read: doc.read,
     emailStatus: doc.emailStatus,
     createdAt: doc.createdAt,

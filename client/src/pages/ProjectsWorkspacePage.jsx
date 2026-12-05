@@ -4,8 +4,20 @@ import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import AuditTable from '../components/AuditTable.jsx';
 
+function formatWorkStatus(status) {
+  if (status === 'in_progress') return 'In Process';
+  if (status === 'submitted') return 'Submitted';
+  return 'Not Started';
+}
+
+function workStatusBadgeClass(status) {
+  if (status === 'submitted') return 'badge-success';
+  if (status === 'in_progress') return 'badge-info';
+  return 'badge-neutral';
+}
+
 export default function ProjectsWorkspacePage() {
-  const { user } = useAuth();
+  const { user, showFlash } = useAuth();
   const [projects, setProjects] = useState([]);
   const [selectedUuid, setSelectedUuid] = useState('');
   const [detail, setDetail] = useState(null);
@@ -18,6 +30,9 @@ export default function ProjectsWorkspacePage() {
 
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState('viewer');
+  const [myWorkStatus, setMyWorkStatus] = useState('not_started');
+  const [myStatusNote, setMyStatusNote] = useState('');
+  const [updatingStatus, setUpdatingStatus] = useState(false);
 
   async function loadProjects() {
     setError('');
@@ -45,6 +60,8 @@ export default function ProjectsWorkspacePage() {
     try {
       const res = await apiRequest(`/api/projects/${uuid}`);
       setDetail(res);
+      setMyWorkStatus(res.project.myWorkStatus || 'not_started');
+      setMyStatusNote(res.project.myStatusNote || '');
       if (res.project.canManage) {
         const auditRes = await apiRequest(`/api/audit/projects/${uuid}`);
         setProjectAudit(auditRes);
@@ -53,6 +70,28 @@ export default function ProjectsWorkspacePage() {
       }
     } catch (err) {
       setError(err.message || 'Unable to load project details.');
+    }
+  }
+
+  async function handleUpdateWorkStatus(e) {
+    e.preventDefault();
+    if (!selectedUuid) return;
+    setError('');
+    setNotice('');
+    setUpdatingStatus(true);
+    try {
+      const res = await apiRequest(`/api/projects/${selectedUuid}/my-status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ workStatus: myWorkStatus, statusNote: myStatusNote }),
+      });
+      const msg = `Project status updated to "${res.label}" and sent to Admin / Manager notification history.`;
+      setNotice(msg);
+      showFlash?.(msg, 'success');
+      await Promise.all([loadProjects(), loadSelectedProject(selectedUuid)]);
+    } catch (err) {
+      setError(err.message || 'Could not update project status.');
+    } finally {
+      setUpdatingStatus(false);
     }
   }
 
@@ -154,6 +193,67 @@ export default function ProjectsWorkspacePage() {
 
       {detail && (
         <>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">{detail.project.name} — Assignment, Deadline & Status</h2>
+                <div className="muted">
+                  Your Role:{' '}
+                  <strong>{detail.project.myProjectRole || user?.role}</strong> · Deadline:{' '}
+                  <strong>
+                    {detail.project.myDeadline || detail.project.deadline
+                      ? formatDateTime(detail.project.myDeadline || detail.project.deadline)
+                      : 'No deadline'}
+                  </strong>{' '}
+                  · Current Status:{' '}
+                  <span className={`badge ${workStatusBadgeClass(detail.project.myWorkStatus)}`}>
+                    {formatWorkStatus(detail.project.myWorkStatus)}
+                  </span>
+                </div>
+                {detail.project.myAssignmentNote && (
+                  <div style={{ marginTop: 6 }}>
+                    <strong>Admin Instructions:</strong> {detail.project.myAssignmentNote}
+                  </div>
+                )}
+              </div>
+              {detail.project.mySubmittedAt && (
+                <span className="badge badge-success">
+                  Submitted {formatDateTime(detail.project.mySubmittedAt)}
+                </span>
+              )}
+            </div>
+
+            {detail.project.myProjectRole && (
+              <form
+                onSubmit={handleUpdateWorkStatus}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <select
+                  className="select"
+                  value={myWorkStatus}
+                  onChange={(e) => setMyWorkStatus(e.target.value)}
+                  style={{ flex: '1 1 170px' }}
+                >
+                  <option value="not_started">Not Started</option>
+                  <option value="in_progress">In Process</option>
+                  <option value="submitted">Submitted</option>
+                </select>
+                <input
+                  type="text"
+                  className="input"
+                  maxLength={500}
+                  placeholder="Progress or submission note for Admin / Editor / Manager…"
+                  value={myStatusNote}
+                  onChange={(e) => setMyStatusNote(e.target.value)}
+                  style={{ flex: '3 1 260px' }}
+                />
+                <button type="submit" className="btn btn-primary" disabled={updatingStatus}>
+                  {updatingStatus ? 'Sending…' : 'Update Status & Notify Admin'}
+                </button>
+              </form>
+            )}
+          </div>
+
           <div className="card">
             <div className="card-header">
               <div>
@@ -269,7 +369,8 @@ export default function ProjectsWorkspacePage() {
                     <th>Name</th>
                     <th>Email</th>
                     <th>Project Role</th>
-                    <th>Account Role</th>
+                    <th>Work Status</th>
+                    <th>Deadline</th>
                     <th>Status</th>
                     {detail.project.canManage && <th>Actions</th>}
                   </tr>
@@ -282,7 +383,17 @@ export default function ProjectsWorkspacePage() {
                       <td>
                         <span className="badge badge-info">{m.projectRole}</span>
                       </td>
-                      <td>{m.accountRole}</td>
+                      <td>
+                        <span className={`badge ${workStatusBadgeClass(m.workStatus)}`}>
+                          {formatWorkStatus(m.workStatus)}
+                        </span>
+                        {m.statusNote && (
+                          <div className="muted" style={{ fontSize: '0.8rem' }}>
+                            {m.statusNote}
+                          </div>
+                        )}
+                      </td>
+                      <td>{m.deadline ? formatDateTime(m.deadline) : '—'}</td>
                       <td>{m.status}</td>
                       {detail.project.canManage && (
                         <td>

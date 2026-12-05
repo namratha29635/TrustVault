@@ -46,6 +46,12 @@ const documentShareSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    message: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: '',
+    },
   },
   {
     timestamps: true,

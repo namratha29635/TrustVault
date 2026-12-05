@@ -44,8 +44,23 @@ async function syncUserProjectAssignments(user, projectAssignments) {
     const idx = proj.members.findIndex((m) => String(m.userId) === String(user._id));
     if (selectedUuids.has(proj.uuid)) {
       if (idx === -1) {
-        proj.members.push({ userId: user._id, projectRole: targetRole });
+        proj.members.push({
+          userId: user._id,
+          projectRole: targetRole,
+          workStatus: 'not_started',
+          deadline: proj.deadline || null,
+        });
         await proj.save();
+        await notifyUser({
+          userId: user._id,
+          email: user.email,
+          type: 'PROJECT_ASSIGNED',
+          title: `Assigned to project "${proj.name}" (${targetRole})`.slice(0, 140),
+          message: `An administrator assigned you to project "${proj.name}" as ${targetRole}.${
+            proj.deadline ? ` Deadline: ${proj.deadline.toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''
+          }`.slice(0, 500),
+          projectUuid: proj.uuid,
+        });
       }
     } else if (idx >= 0) {
       proj.members.splice(idx, 1);
@@ -179,7 +194,12 @@ router.get('/users', async (req, res, next) => {
       filter.status = status;
     }
 
-    const [total, users, projects, docCountsAgg] = await Promise.all([
+    const projects = await Project.find({}).select('uuid name deadline members').lean();
+    const docCountsAgg = await Document.aggregate([
+      { $group: { _id: '$ownerId', count: { $sum: 1 } } },
+    ]);
+
+    const [total, users] = await Promise.all([
       User.countDocuments(filter),
       User.find(filter)
         .sort({ createdAt: -1 })
@@ -187,8 +207,6 @@ router.get('/users', async (req, res, next) => {
         .limit(limit)
         .select('name email role status createdAt')
         .lean(),
-      Project.find({}).select('uuid name members').lean(),
-      Document.aggregate([{ $group: { _id: '$ownerId', count: { $sum: 1 } } }]),
     ]);
 
     const docCountMap = new Map(docCountsAgg.map((d) => [String(d._id), d.count]));
@@ -201,6 +219,9 @@ router.get('/users', async (req, res, next) => {
           uuid: proj.uuid,
           name: proj.name,
           projectRole: m.projectRole,
+          workStatus: m.workStatus || 'not_started',
+          deadline: m.deadline || proj.deadline || null,
+          statusNote: m.statusNote || '',
         });
       }
     }
@@ -220,6 +241,98 @@ router.get('/users', async (req, res, next) => {
         documentCount: docCountMap.get(String(u._id)) || 0,
         assignedProjects: userProjectMap.get(String(u._id)) || [],
       })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin directly assigns a specific project + role + deadline + instructions from the Users page
+router.post('/users/:userId/assign-project', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const projectUuid =
+      typeof req.body?.projectUuid === 'string' ? req.body.projectUuid.trim() : '';
+    const projectRole =
+      typeof req.body?.projectRole === 'string' ? req.body.projectRole.trim().toLowerCase() : 'editor';
+    const assignmentNote =
+      typeof req.body?.assignmentNote === 'string'
+        ? req.body.assignmentNote.trim().slice(0, 500)
+        : '';
+
+    let deadline = null;
+    if (req.body?.deadline) {
+      const parsed = new Date(req.body.deadline);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid deadline date.' });
+      }
+      deadline = parsed;
+    }
+
+    if (!['manager', 'editor', 'viewer'].includes(projectRole)) {
+      return res.status(400).json({ error: 'Project role must be manager, editor, or viewer.' });
+    }
+
+    const project = await Project.findOne({ uuid: projectUuid });
+    if (!project) {
+      return res.status(404).json({ error: 'Project not found.' });
+    }
+
+    const existing = project.members.find((m) => String(m.userId) === String(targetUser._id));
+    if (existing) {
+      existing.projectRole = projectRole;
+      if (req.body?.deadline !== undefined) existing.deadline = deadline;
+      if (assignmentNote) existing.assignmentNote = assignmentNote;
+    } else {
+      project.members.push({
+        userId: targetUser._id,
+        projectRole,
+        workStatus: 'not_started',
+        deadline: deadline || project.deadline || null,
+        assignmentNote,
+      });
+    }
+
+    await project.save();
+
+    const effectiveDeadline =
+      (existing ? existing.deadline : deadline || project.deadline) || null;
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'PROJECT_MEMBER_UPDATED',
+      projectUuid: project.uuid,
+      targetUser,
+      details: `Assigned ${targetUser.email} as ${projectRole} on "${project.name}"${effectiveDeadline ? ` (deadline ${effectiveDeadline.toISOString()})` : ''}`,
+      ipAddress: getClientIp(req),
+    });
+
+    await notifyUser({
+      userId: targetUser._id,
+      email: targetUser.email,
+      type: 'PROJECT_ASSIGNED',
+      title: `Assigned to project "${project.name}" (${projectRole})`.slice(0, 140),
+      message: `${req.user.name} (${req.user.email}) assigned you to project "${project.name}" as ${projectRole}.${
+        effectiveDeadline ? ` Deadline: ${effectiveDeadline.toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''
+      }${assignmentNote ? ` Instructions: "${assignmentNote}"` : ''}`.slice(0, 500),
+      projectUuid: project.uuid,
+      senderId: req.user._id,
+      senderEmail: req.user.email,
+      senderName: req.user.name,
+    });
+
+    return res.status(200).json({
+      message: `Assigned ${targetUser.email} to "${project.name}" as ${projectRole}.`,
     });
   } catch (err) {
     return next(err);
@@ -337,13 +450,18 @@ router.get('/users/:userId', async (req, res, next) => {
         role: target.role,
         status: target.status || 'active',
         createdAt: target.createdAt,
-        assignedProjects: projects.map((p) => ({
-          uuid: p.uuid,
-          name: p.name,
-          status: p.status,
-          projectRole:
-            p.members.find((m) => String(m.userId) === String(target._id))?.projectRole || 'viewer',
-        })),
+        assignedProjects: projects.map((p) => {
+          const membership = p.members.find((m) => String(m.userId) === String(target._id));
+          return {
+            uuid: p.uuid,
+            name: p.name,
+            status: p.status,
+            projectRole: membership?.projectRole || 'viewer',
+            workStatus: membership?.workStatus || 'not_started',
+            deadline: membership?.deadline || p.deadline || null,
+            statusNote: membership?.statusNote || '',
+          };
+        }),
       },
       recentActivity: logs,
     });

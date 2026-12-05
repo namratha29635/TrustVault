@@ -18,6 +18,7 @@ export default function DocumentDetailPage() {
   const [shareEmail, setShareEmail] = useState('');
   const [sharePermission, setSharePermission] = useState('view');
   const [expiresInHours, setExpiresInHours] = useState('');
+  const [shareMessage, setShareMessage] = useState('');
   const [sharing, setSharing] = useState(false);
 
   const [renameValue, setRenameValue] = useState('');
@@ -138,6 +139,7 @@ export default function DocumentDetailPage() {
           email: shareEmail,
           permission: sharePermission,
           expiresInHours: expiresInHours || null,
+          message: shareMessage,
         }),
       });
       setNotice(
@@ -146,6 +148,7 @@ export default function DocumentDetailPage() {
         }).`
       );
       setShareEmail('');
+      setShareMessage('');
       await loadAll();
     } catch (err) {
       setError(err.message || 'Could not share document.');
@@ -473,6 +476,15 @@ export default function DocumentDetailPage() {
                 <option value="24">Expires in 24 hours</option>
                 <option value="168">Expires in 7 days</option>
               </select>
+              <input
+                type="text"
+                className="input"
+                maxLength={500}
+                placeholder="Personal message (optional)"
+                value={shareMessage}
+                onChange={(e) => setShareMessage(e.target.value)}
+                style={{ flex: '2 1 220px' }}
+              />
               <button type="submit" className="btn btn-primary" disabled={sharing}>
                 {sharing ? 'Granting…' : 'Grant Access'}
               </button>
@@ -501,6 +513,11 @@ export default function DocumentDetailPage() {
                         <td>
                           <div>{s.sharedWith?.name}</div>
                           <div className="muted">{s.sharedWith?.email}</div>
+                          {s.message && (
+                            <div className="muted" style={{ fontSize: '0.82rem', marginTop: 2 }}>
+                              Note: "{s.message}"
+                            </div>
+                          )}
                         </td>
                         <td>
                           <span

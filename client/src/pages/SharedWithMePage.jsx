@@ -89,6 +89,11 @@ export default function SharedWithMePage() {
                       <strong>{doc.originalName}</strong>
                     </div>
                     <div className="mono muted">{doc.uuid}</div>
+                    {doc.personalMessage && (
+                      <div style={{ marginTop: 4, fontSize: '0.85rem' }}>
+                        <strong>Message:</strong> "{doc.personalMessage}"
+                      </div>
+                    )}
                   </td>
                   <td>
                     <div>{doc.owner.name}</div>

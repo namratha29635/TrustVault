@@ -51,6 +51,7 @@ router.get('/documents/:uuid', requireAuth, async (req, res, next) => {
         id: s._id,
         permission: s.permission,
         shareToken: s.revokedAt ? null : s.shareToken,
+        message: s.message || '',
         createdAt: s.createdAt,
         revokedAt: s.revokedAt,
         expiresAt: s.expiresAt || null,
@@ -92,6 +93,8 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const permission = req.body?.permission;
     const rawHours = req.body?.expiresInHours;
+    const personalMessage =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 500) : '';
 
     if (!targetEmail) {
       return res.status(400).json({ error: 'Recipient email is required.' });
@@ -129,6 +132,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
     if (share) {
       share.permission = permission;
       share.expiresAt = expiresAt;
+      share.message = personalMessage;
       // Rotate share token on permission/expiry change so old links reflect updated posture
       share.shareToken = crypto.randomBytes(32).toString('hex');
       await share.save();
@@ -139,6 +143,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
         sharedWithUserId: targetUser._id,
         permission,
         expiresAt,
+        message: personalMessage,
       });
     }
 
@@ -149,7 +154,11 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       document: doc,
       targetUser,
       permission,
-      details: expiresAt ? `Expires at ${expiresAt.toISOString()}` : null,
+      details: personalMessage
+        ? `Personal note: "${personalMessage}"${expiresAt ? ` (Expires ${expiresAt.toISOString()})` : ''}`
+        : expiresAt
+          ? `Expires at ${expiresAt.toISOString()}`
+          : null,
       ipAddress: getClientIp(req),
     });
 
@@ -158,8 +167,13 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
       email: targetUser.email,
       type: 'DOCUMENT_SHARED',
       title: `Document shared with you (${permission})`,
-      message: `${req.user.name} (${req.user.email}) shared "${doc.originalName}" with you (${permission} access).`,
+      message: `${req.user.name} (${req.user.email}) shared "${doc.originalName}" with you (${permission} access).${
+        personalMessage ? ` Personal message: "${personalMessage}"` : ''
+      }`.slice(0, 500),
       documentUuid: doc.uuid,
+      senderId: req.user._id,
+      senderEmail: req.user.email,
+      senderName: req.user.name,
     });
 
     return res.status(201).json({
@@ -167,6 +181,7 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
         id: share._id,
         permission: share.permission,
         shareToken: share.shareToken,
+        message: share.message || '',
         createdAt: share.createdAt,
         revokedAt: share.revokedAt,
         expiresAt: share.expiresAt || null,

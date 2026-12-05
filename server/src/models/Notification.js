@@ -17,6 +17,9 @@ const notificationSchema = new mongoose.Schema(
         'ACCESS_REQUEST',
         'REQUEST_DECIDED',
         'ROLE_CHANGED',
+        'PROJECT_ASSIGNED',
+        'PROJECT_STATUS_UPDATED',
+        'PERSONAL_MESSAGE',
       ],
       required: true,
     },
@@ -31,6 +34,24 @@ const notificationSchema = new mongoose.Schema(
       maxlength: 500,
     },
     documentUuid: {
+      type: String,
+      default: null,
+    },
+    projectUuid: {
+      type: String,
+      default: null,
+    },
+    senderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    senderEmail: {
+      type: String,
+      default: null,
+    },
+    senderName: {
       type: String,
       default: null,
     },

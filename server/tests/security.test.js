@@ -1061,4 +1061,170 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     });
     assert.equal(replayAttempt.status, 403);
   });
+
+  it('supports Admin-to-User project deadlines, status updates to Admin notifications, share notes, and universal personal messages', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const adminUser = await User.create({
+      name: 'Admin Lead',
+      email: 'admin.lead@example.com',
+      passwordHash: await bcrypt.hash('Password123!', 10),
+      role: 'admin',
+    });
+    const adminAgent = request.agent(app);
+    assert.equal(
+      (
+        await adminAgent.post('/api/auth/login').send({
+          email: adminUser.email,
+          password: 'Password123!',
+          expectedRole: 'admin',
+        })
+      ).status,
+      200
+    );
+
+    const stdAgent = request.agent(app);
+    assert.equal(
+      (
+        await stdAgent.post('/api/auth/register').send({
+          name: 'Uma User',
+          email: 'uma@example.com',
+          password: 'Password123!',
+          role: 'user',
+        })
+      ).status,
+      201
+    );
+    const umaLogin = await stdAgent.post('/api/auth/login').send({
+      email: 'uma@example.com',
+      password: 'Password123!',
+    });
+    const umaId = umaLogin.body.user.id;
+
+    const viewerAgent = request.agent(app);
+    assert.equal(
+      (
+        await viewerAgent.post('/api/auth/register').send({
+          name: 'Vic Viewer',
+          email: 'vic@example.com',
+          password: 'Password123!',
+          role: 'viewer',
+        })
+      ).status,
+      201
+    );
+    await viewerAgent.post('/api/auth/login').send({
+      email: 'vic@example.com',
+      password: 'Password123!',
+    });
+
+    const outsiderAgent = request.agent(app);
+    assert.equal(
+      (
+        await outsiderAgent.post('/api/auth/register').send({
+          name: 'Out Sider',
+          email: 'outsider.proj@example.com',
+          password: 'Password123!',
+          role: 'user',
+        })
+      ).status,
+      201
+    );
+    await outsiderAgent.post('/api/auth/login').send({
+      email: 'outsider.proj@example.com',
+      password: 'Password123!',
+    });
+
+    // Admin creates a project with deadline and assigns Uma directly from Admin Users endpoint
+    const deadlineIso = new Date(Date.now() + 72 * 60 * 60 * 1000).toISOString();
+    const projRes = await adminAgent.post('/api/projects').send({
+      name: 'Compliance Delivery',
+      description: 'Submit final compliance bundle',
+      deadline: deadlineIso,
+    });
+    assert.equal(projRes.status, 201);
+    const projectUuid = projRes.body.project.uuid;
+
+    const assignRes = await adminAgent.post(`/api/admin/users/${umaId}/assign-project`).send({
+      projectUuid,
+      projectRole: 'editor',
+      deadline: deadlineIso,
+      assignmentNote: 'Complete review by deadline',
+    });
+    assert.equal(assignRes.status, 200);
+
+    // Uma sees assignment, deadline, instructions, and PROJECT_ASSIGNED notification
+    const umaProjects = await stdAgent.get('/api/projects');
+    assert.equal(umaProjects.status, 200);
+    assert.equal(umaProjects.body.projects.length, 1);
+    assert.equal(umaProjects.body.projects[0].myProjectRole, 'editor');
+    assert.equal(umaProjects.body.projects[0].myWorkStatus, 'not_started');
+    assert.equal(umaProjects.body.projects[0].myAssignmentNote, 'Complete review by deadline');
+    assert.ok(umaProjects.body.projects[0].myDeadline);
+
+    // Outsider cannot update Uma's project status (403)
+    const outsiderStatusAttempt = await outsiderAgent
+      .patch(`/api/projects/${projectUuid}/my-status`)
+      .send({ workStatus: 'submitted', statusNote: 'Fake' });
+    assert.equal(outsiderStatusAttempt.status, 403);
+
+    // Uma updates status to In Process, then Submitted -> notifies Admin notification history
+    const inProcRes = await stdAgent.patch(`/api/projects/${projectUuid}/my-status`).send({
+      workStatus: 'in_progress',
+      statusNote: 'Drafting section 2',
+    });
+    assert.equal(inProcRes.status, 200);
+    assert.equal(inProcRes.body.label, 'In Process');
+
+    const submitRes = await stdAgent.patch(`/api/projects/${projectUuid}/my-status`).send({
+      workStatus: 'submitted',
+      statusNote: 'Final bundle uploaded',
+    });
+    assert.equal(submitRes.status, 200);
+    assert.equal(submitRes.body.label, 'Submitted');
+
+    const adminNotifs = await adminAgent.get('/api/notifications');
+    assert.equal(adminNotifs.status, 200);
+    const statusNotifs = adminNotifs.body.notifications.filter(
+      (n) => n.type === 'PROJECT_STATUS_UPDATED'
+    );
+    assert.equal(statusNotifs.length, 2);
+    assert.match(statusNotifs[0].title, /Submitted/);
+
+    // Any owner/admin can share a doc with a personal message, and Viewer receives personal message
+    const docUp = await stdAgent
+      .post('/api/documents')
+      .attach('file', Buffer.from('Secret report'), 'report.txt');
+    assert.equal(docUp.status, 201);
+    const docUuid = docUp.body.document.uuid;
+
+    const shareRes = await stdAgent.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'vic@example.com',
+      permission: 'view',
+      message: 'Please verify section 1 carefully',
+    });
+    assert.equal(shareRes.status, 201);
+    assert.equal(shareRes.body.share.message, 'Please verify section 1 carefully');
+
+    const vicShared = await viewerAgent.get('/api/documents/shared-with-me');
+    assert.equal(vicShared.status, 200);
+    assert.equal(vicShared.body.documents[0].personalMessage, 'Please verify section 1 carefully');
+
+    // Viewer can also send a personal message to Admin (eligible for everyone),
+    // while Viewer still CANNOT attach/grant shares on unauthorized docs (G1/G4 preserved)
+    const msgRes = await viewerAgent.post('/api/notifications/message').send({
+      recipientEmail: adminUser.email,
+      subject: 'Review update',
+      message: 'Section 1 verified on report.txt',
+      documentUuid: docUuid,
+    });
+    assert.equal(msgRes.status, 201);
+
+    const viewerGrantAttempt = await viewerAgent.post('/api/notifications/message').send({
+      recipientEmail: 'outsider.proj@example.com',
+      message: 'Trying to share without permission',
+      documentUuid: docUuid,
+      grantPermission: 'download',
+    });
+    assert.equal(viewerGrantAttempt.status, 403);
+  });
 });
