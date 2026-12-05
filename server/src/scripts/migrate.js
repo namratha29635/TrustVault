@@ -9,6 +9,7 @@ import { AccessRequest } from '../models/AccessRequest.js';
 import { Notification } from '../models/Notification.js';
 import { Project } from '../models/Project.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
+import { AdminInvite } from '../models/AdminInvite.js';
 
 async function migrate() {
   const env = getEnv();
@@ -24,6 +25,7 @@ async function migrate() {
     Notification.syncIndexes(),
     Project.syncIndexes(),
     SecurityEvent.syncIndexes(),
+    AdminInvite.syncIndexes(),
   ]);
   console.log('Indexes synced successfully.');
 

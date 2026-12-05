@@ -8,10 +8,11 @@ import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { Project } from '../models/Project.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
+import { AdminInvite } from '../models/AdminInvite.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
 import { findDocumentByUuid } from '../services/authzService.js';
 import { verifyAuditChain, recordAudit } from '../services/auditService.js';
-import { notifyUser } from '../services/notificationService.js';
+import { notifyUser, sendDirectEmail } from '../services/notificationService.js';
 
 const router = express.Router();
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -19,6 +20,17 @@ const ALLOWED_ROLES = new Set(['user', 'viewer', 'editor', 'manager', 'admin']);
 const ALLOWED_STATUSES = new Set(['active', 'suspended', 'deactivated']);
 
 router.use(requireAuth, requireAdmin);
+
+function getAppBaseUrl(req) {
+  const configured = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const host = req.get('host');
+  return host ? `${req.protocol}://${host}` : '';
+}
+
+function hashInviteCode(code) {
+  return crypto.createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
+}
 
 async function syncUserProjectAssignments(user, projectAssignments) {
   if (!Array.isArray(projectAssignments)) return;
@@ -271,19 +283,23 @@ router.post('/users', async (req, res, next) => {
     });
 
     const invitePath = inviteToken ? `/setup-password?token=${inviteToken}` : null;
-    await notifyUser({
+    const baseUrl = getAppBaseUrl(req);
+    const fullInviteUrl = invitePath && baseUrl ? `${baseUrl}${invitePath}` : invitePath;
+
+    const notif = await notifyUser({
       userId: created._id,
       email: created.email,
       type: 'WELCOME',
       title: `Your TrustVault ${role.toUpperCase()} account is ready`,
-      message: invitePath
-        ? `An administrator created your TrustVault account (${role}). Set your password via: ${invitePath}`
+      message: fullInviteUrl
+        ? `An administrator created your TrustVault account (${role}). Set your password via: ${fullInviteUrl}`
         : `An administrator created your TrustVault account with the "${role}" role.`,
     });
 
     return res.status(201).json({
       message: `User ${created.email} created successfully.`,
       invitePath,
+      emailStatus: notif.emailStatus,
       user: {
         id: created._id,
         name: created.name,
@@ -838,6 +854,98 @@ router.patch('/security-events/:eventId/review', async (req, res, next) => {
     });
 
     return res.status(200).json({ event });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Send a real-time one-time Admin Invite Code to a recipient's email (redeemable on /register)
+router.get('/admin-invites', async (_req, res, next) => {
+  try {
+    const invites = await AdminInvite.find({})
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .select('email invitedByEmail expiresAt usedAt createdAt')
+      .lean();
+    return res.status(200).json({ invites });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/admin-invites', async (req, res, next) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!EMAIL_REGEX.test(email) || email.length > 254) {
+      return res.status(400).json({ error: 'Please provide a valid corporate email address.' });
+    }
+
+    const existingUser = await User.findOne({ email }).select('_id role').lean();
+    if (existingUser) {
+      return res.status(409).json({
+        error: `A user with email ${email} already exists (role: ${existingUser.role}). Edit their role directly in Users Management.`,
+      });
+    }
+
+    // Expire any previous unused invites for the same email so only the newest code is active
+    await AdminInvite.updateMany(
+      { email, usedAt: null, expiresAt: { $gt: new Date() } },
+      { $set: { expiresAt: new Date() } }
+    );
+
+    const part1 = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const part2 = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const inviteCode = `TV-${part1}-${part2}`;
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+    await AdminInvite.create({
+      email,
+      codeHash: hashInviteCode(inviteCode),
+      invitedBy: req.user._id,
+      invitedByEmail: req.user.email,
+      expiresAt,
+    });
+
+    const registerPath = `/register?role=admin&email=${encodeURIComponent(email)}`;
+    const baseUrl = getAppBaseUrl(req);
+    const registerUrl = baseUrl ? `${baseUrl}${registerPath}` : registerPath;
+
+    const emailStatus = await sendDirectEmail({
+      to: email,
+      subject: '[TrustVault] Your One-Time Admin Invitation Code',
+      text:
+        `Hello,\n\n` +
+        `${req.user.name} (${req.user.email}) has invited you to register as a TrustVault Administrator.\n\n` +
+        `One-Time Admin Invite Code: ${inviteCode}\n` +
+        `Registration Link: ${registerUrl}\n\n` +
+        `How to activate your Admin account:\n` +
+        `1. Open ${registerUrl}\n` +
+        `2. Select the "Admin" role card\n` +
+        `3. Enter your email (${email}), this one-time code (${inviteCode}), your name, and a strong password\n\n` +
+        `This code is bound to ${email}, can only be used once, and expires in 48 hours.\n\n` +
+        `— TrustVault Security`,
+    });
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'ADMIN_INVITE_SENT',
+      details: `Sent one-time Admin invite code to ${email} (email: ${emailStatus})`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(201).json({
+      message:
+        emailStatus === 'sent'
+          ? `Real-time Admin invitation code emailed to ${email}.`
+          : `One-time Admin invitation code generated for ${email} (SMTP email ${emailStatus} — configure SMTP env vars to auto-send).`,
+      email,
+      emailStatus,
+      inviteCode,
+      expiresAt,
+      registerPath,
+      registerUrl,
+    });
   } catch (err) {
     return next(err);
   }

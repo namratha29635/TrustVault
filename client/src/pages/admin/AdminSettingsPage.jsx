@@ -84,6 +84,15 @@ export default function AdminSettingsPage() {
               </td>
               <td>Centralized authzService + Cache-Control: no-store + XSS sandbox headers</td>
             </tr>
+            <tr>
+              <td>Real-Time Email (SMTP)</td>
+              <td>
+                <span className={`badge ${health?.smtpConfigured ? 'badge-success' : 'badge-warn'}`}>
+                  {health?.smtpConfigured ? 'Active (SMTP Configured)' : 'Not Configured (In-App Fallback)'}
+                </span>
+              </td>
+              <td>Nodemailer welcomes on signup + one-time Admin invite codes (SMTP_HOST / SMTP_USER / SMTP_PASS)</td>
+            </tr>
           </tbody>
         </table>
       </div>

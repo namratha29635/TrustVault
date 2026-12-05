@@ -22,6 +22,15 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
     setError('');
     setSubmitting(true);
     try {
+      if (role === 'admin' && setupMode === 'admin_code') {
+        const res = await apiRequest('/api/admin/admin-invites', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        });
+        onCreated(res);
+        return;
+      }
+
       const payload = {
         name,
         email,
@@ -57,20 +66,22 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
         {error && <div className="alert alert-error">{error}</div>}
 
         <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="cu-name">
-              Full Name
-            </label>
-            <input
-              id="cu-name"
-              type="text"
-              className="input"
-              required
-              minLength={2}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
+          {!(role === 'admin' && setupMode === 'admin_code') && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="cu-name">
+                Full Name
+              </label>
+              <input
+                id="cu-name"
+                type="text"
+                className="input"
+                required
+                minLength={2}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+          )}
 
           <div className="form-group">
             <label className="form-label" htmlFor="cu-email">
@@ -94,7 +105,13 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
               id="cu-role"
               className="select"
               value={role}
-              onChange={(e) => setRole(e.target.value)}
+              onChange={(e) => {
+                const nextRole = e.target.value;
+                setRole(nextRole);
+                if (nextRole !== 'admin' && setupMode === 'admin_code') {
+                  setSetupMode('invite');
+                }
+              }}
             >
               <option value="viewer">Viewer (Read-only)</option>
               <option value="editor">Editor (Upload & Edit)</option>
@@ -115,8 +132,19 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
               onChange={(e) => setSetupMode(e.target.value)}
             >
               <option value="invite">Generate Secure Password-Setup Invitation Link</option>
+              {role === 'admin' && (
+                <option value="admin_code">
+                  Send One-Time Admin Invite Code to Email (for /register)
+                </option>
+              )}
               <option value="password">Set Initial Password Now (Hashed Server-Side)</option>
             </select>
+            {role === 'admin' && setupMode === 'admin_code' && (
+              <div className="muted" style={{ marginTop: 4, fontSize: '0.8rem' }}>
+                Emails a single-use, email-bound Admin Invite Code so this person can create their own
+                Admin account on the signup page.
+              </div>
+            )}
           </div>
 
           {setupMode === 'password' && (
@@ -136,7 +164,7 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
             </div>
           )}
 
-          {projects.length > 0 && (
+          {projects.length > 0 && !(role === 'admin' && setupMode === 'admin_code') && (
             <div className="form-group">
               <span className="form-label">Project Assignment (Optional)</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 140, overflowY: 'auto' }}>
@@ -159,7 +187,11 @@ export default function CreateUserModal({ projects = [], onClose, onCreated }) {
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? 'Creating…' : 'Create User'}
+              {submitting
+                ? 'Sending…'
+                : role === 'admin' && setupMode === 'admin_code'
+                  ? 'Send Admin Invite Code'
+                  : 'Create User'}
             </button>
           </div>
         </form>

@@ -352,9 +352,13 @@ export default function AdminUsersPage() {
           onCreated={async (res) => {
             setShowCreateModal(false);
             showFlash(res.message, 'success');
-            if (res.invitePath) {
+            if (res.inviteCode) {
               setInviteInfo(
-                `Invitation setup link for ${res.user.email}: ${window.location.origin}${res.invitePath}`
+                `One-Time Admin Invite Code for ${res.email}: ${res.inviteCode} · Signup Link: ${window.location.origin}${res.registerPath} (Email delivery: ${res.emailStatus})`
+              );
+            } else if (res.invitePath) {
+              setInviteInfo(
+                `Invitation setup link for ${res.user.email}: ${window.location.origin}${res.invitePath} (Email delivery: ${res.emailStatus || 'skipped'})`
               );
             }
             await loadUsers(1);

@@ -3,6 +3,7 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
+import { AdminInvite } from '../models/AdminInvite.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import { notifyUser } from '../services/notificationService.js';
@@ -53,6 +54,17 @@ function safeEqualStrings(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function hashInviteCode(code) {
+  return crypto.createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
+}
+
+function getAppBaseUrl(req) {
+  const configured = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const host = req.get('host');
+  return host ? `${req.protocol}://${host}` : '';
+}
+
 router.post('/register', authLimiter, async (req, res, next) => {
   try {
     const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -76,19 +88,38 @@ router.post('/register', authLimiter, async (req, res, next) => {
     }
 
     let assignedRole = 'user';
+    let pendingInviteId = null;
+
     if (requestedRole === 'admin') {
       const { adminSignupCode } = getEnv();
-      if (!adminSignupCode || !safeEqualStrings(adminInviteCode, adminSignupCode)) {
-        await recordSecurityEvent({
-          type: 'ROLE_ESCALATION_ATTEMPT',
-          severity: 'High',
-          actorEmail: rawEmail,
-          ipAddress: getClientIp(req),
-          details: 'Uninvited admin registration attempt blocked',
-        });
-        return res.status(403).json({
-          error: 'A valid Admin Invite Code is required to create an admin account.',
-        });
+      const matchesStaticCode =
+        Boolean(adminSignupCode) && safeEqualStrings(adminInviteCode, adminSignupCode);
+
+      if (!matchesStaticCode) {
+        const matchedInvite = adminInviteCode
+          ? await AdminInvite.findOne({
+              email: rawEmail,
+              codeHash: hashInviteCode(adminInviteCode),
+              usedAt: null,
+              expiresAt: { $gt: new Date() },
+            })
+              .select('_id')
+              .lean()
+          : null;
+
+        if (!matchedInvite) {
+          await recordSecurityEvent({
+            type: 'ROLE_ESCALATION_ATTEMPT',
+            severity: 'High',
+            actorEmail: rawEmail,
+            ipAddress: getClientIp(req),
+            details: 'Uninvited admin registration attempt blocked',
+          });
+          return res.status(403).json({
+            error: 'A valid Admin Invite Code is required to create an admin account.',
+          });
+        }
+        pendingInviteId = matchedInvite._id;
       }
       assignedRole = 'admin';
     } else if (SELF_SIGNUP_ROLES.has(requestedRole)) {
@@ -98,6 +129,23 @@ router.post('/register', authLimiter, async (req, res, next) => {
     const existing = await User.findOne({ email: rawEmail });
     if (existing) {
       return res.status(409).json({ error: 'An account with this email already exists.' });
+    }
+
+    if (pendingInviteId) {
+      const claimed = await AdminInvite.findOneAndUpdate(
+        {
+          _id: pendingInviteId,
+          usedAt: null,
+          expiresAt: { $gt: new Date() },
+        },
+        { $set: { usedAt: new Date() } },
+        { new: true }
+      );
+      if (!claimed) {
+        return res.status(403).json({
+          error: 'This Admin Invite Code has expired or already been used.',
+        });
+      }
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
@@ -113,20 +161,23 @@ router.post('/register', authLimiter, async (req, res, next) => {
       actorId: user._id,
       actorEmail: user.email,
       action: 'REGISTER',
-      details: `Registered with role: ${assignedRole}`,
+      details: `Registered with role: ${assignedRole}${pendingInviteId ? ' (via one-time admin invite)' : ''}`,
       ipAddress: getClientIp(req),
     });
 
-    await notifyUser({
+    const baseUrl = getAppBaseUrl(req);
+    const loginUrl = baseUrl ? `${baseUrl}/login` : '/login';
+    const welcomeNotif = await notifyUser({
       userId: user._id,
       email: user.email,
       type: 'WELCOME',
-      title: `Welcome to TrustVault (${assignedRole.toUpperCase()})`,
-      message: `Hello ${user.name}, your TrustVault account has been registered with the "${assignedRole}" role. Please sign in to access your vault.`,
+      title: `Thank You for Creating Your TrustVault Account (${assignedRole.toUpperCase()})`,
+      message: `Hello ${user.name}, thank you for creating your TrustVault account! Your account has been registered with the "${assignedRole}" role. Sign in anytime at: ${loginUrl}`,
     });
 
     return res.status(201).json({
       message: `Account created successfully as ${assignedRole.toUpperCase()}! Please sign in to continue.`,
+      emailStatus: welcomeNotif.emailStatus,
       user: {
         id: user._id,
         name: user.name,

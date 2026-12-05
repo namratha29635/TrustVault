@@ -16,6 +16,7 @@ import requestRoutes from './routes/requests.js';
 import notificationRoutes from './routes/notifications.js';
 import projectRoutes from './routes/projects.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { isMailConfigured } from './services/notificationService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,6 +75,7 @@ export function createApp() {
     res.status(dbReady ? 200 : 503).json({
       status: dbReady ? 'ok' : 'degraded',
       database: dbReady ? 'connected' : 'disconnected',
+      smtpConfigured: isMailConfigured(),
     });
   });
 

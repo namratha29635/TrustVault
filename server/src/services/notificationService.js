@@ -64,7 +64,11 @@ function buildTransporter() {
   });
 }
 
-async function trySendEmail({ to, subject, text }) {
+export function isMailConfigured() {
+  return Boolean(buildTransporter());
+}
+
+export async function sendDirectEmail({ to, subject, text }) {
   const transporter = buildTransporter();
   if (!transporter || !to) {
     return 'skipped';
@@ -92,7 +96,7 @@ export async function notifyUser({
   sendEmail = true,
 }) {
   const emailStatus = sendEmail
-    ? await trySendEmail({
+    ? await sendDirectEmail({
         to: email,
         subject: `[TrustVault] ${title}`,
         text: `${title}\n\n${message}\n\n— TrustVault Security`,

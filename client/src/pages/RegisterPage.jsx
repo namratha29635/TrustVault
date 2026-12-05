@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
 const ROLE_OPTIONS = [
@@ -38,11 +38,17 @@ const ROLE_OPTIONS = [
 export default function RegisterPage() {
   const { register, clearFlash } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const initialRole = ROLE_OPTIONS.some((r) => r.id === searchParams.get('role'))
+    ? searchParams.get('role')
+    : 'user';
+  const initialEmail = searchParams.get('email') || '';
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('user');
+  const [role, setRole] = useState(initialRole);
   const [adminInviteCode, setAdminInviteCode] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);

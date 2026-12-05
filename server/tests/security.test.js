@@ -12,6 +12,7 @@ import { AccessRequest } from '../src/models/AccessRequest.js';
 import { Notification } from '../src/models/Notification.js';
 import { Project } from '../src/models/Project.js';
 import { SecurityEvent } from '../src/models/SecurityEvent.js';
+import { AdminInvite } from '../src/models/AdminInvite.js';
 import { verifyAuditChain } from '../src/services/auditService.js';
 import { setMailTransporterForTest } from '../src/services/notificationService.js';
 
@@ -41,6 +42,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       Notification.syncIndexes(),
       Project.syncIndexes(),
       SecurityEvent.syncIndexes(),
+      AdminInvite.syncIndexes(),
     ]);
     app = createApp();
   });
@@ -63,6 +65,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       Notification.deleteMany({}),
       Project.deleteMany({}),
       SecurityEvent.deleteMany({}),
+      AdminInvite.deleteMany({}),
     ]);
   });
 
@@ -970,5 +973,92 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.equal(adminAudit.status, 200);
     assert.equal(adminAudit.body.logs.length, 1);
     assert.equal(adminAudit.body.verification.valid, true);
+  });
+
+  it('sends thank-you signup emails and one-time email-bound Admin invite codes', async () => {
+    const sentEmails = [];
+    setMailTransporterForTest({
+      async sendMail(mail) {
+        sentEmails.push(mail);
+      },
+    });
+
+    // Normal signup triggers welcome/thank-you email
+    const regUser = await request(app).post('/api/auth/register').send({
+      name: 'Grace Hopper',
+      email: 'grace@example.com',
+      password: 'Password123!',
+      role: 'viewer',
+    });
+    assert.equal(regUser.status, 201);
+    assert.equal(regUser.body.emailStatus, 'sent');
+    assert.equal(sentEmails.length, 1);
+    assert.equal(sentEmails[0].to, 'grace@example.com');
+    assert.match(sentEmails[0].subject, /Thank You for Creating Your TrustVault Account/);
+
+    // Existing admin sends a one-time Admin Invite Code to newadmin@example.com
+    const bcrypt = (await import('bcryptjs')).default;
+    await User.create({
+      name: 'Root Admin',
+      email: 'root-admin@example.com',
+      passwordHash: await bcrypt.hash('Password123!', 10),
+      role: 'admin',
+    });
+    const adminAgent = request.agent(app);
+    assert.equal(
+      (
+        await adminAgent.post('/api/auth/login').send({
+          email: 'root-admin@example.com',
+          password: 'Password123!',
+          expectedRole: 'admin',
+        })
+      ).status,
+      200
+    );
+
+    const inviteRes = await adminAgent.post('/api/admin/admin-invites').send({
+      email: 'newadmin@example.com',
+    });
+    assert.equal(inviteRes.status, 201);
+    assert.equal(inviteRes.body.emailStatus, 'sent');
+    assert.ok(inviteRes.body.inviteCode.startsWith('TV-'));
+    assert.equal(sentEmails.length, 2);
+    assert.equal(sentEmails[1].to, 'newadmin@example.com');
+    assert.ok(sentEmails[1].text.includes(inviteRes.body.inviteCode));
+
+    // Wrong email cannot use newadmin's one-time invite code
+    const wrongEmailAttempt = await request(app).post('/api/auth/register').send({
+      name: 'Impostor',
+      email: 'impostor@example.com',
+      password: 'Password123!',
+      role: 'admin',
+      adminInviteCode: inviteRes.body.inviteCode,
+    });
+    assert.equal(wrongEmailAttempt.status, 403);
+
+    // Intended recipient registers as Admin with the one-time code and gets thank-you email
+    const newAdminReg = await request(app).post('/api/auth/register').send({
+      name: 'New Admin',
+      email: 'newadmin@example.com',
+      password: 'Password123!',
+      role: 'admin',
+      adminInviteCode: inviteRes.body.inviteCode,
+    });
+    assert.equal(newAdminReg.status, 201);
+    assert.equal(newAdminReg.body.user.role, 'admin');
+    assert.equal(newAdminReg.body.emailStatus, 'sent');
+    assert.equal(sentEmails.length, 3);
+    assert.equal(sentEmails[2].to, 'newadmin@example.com');
+    assert.match(sentEmails[2].subject, /Thank You for Creating Your TrustVault Account/);
+
+    // Reusing the same single-use code for another email fails
+    const replayAttempt = await request(app).post('/api/auth/register').send({
+      name: 'Replay',
+      email: 'replay@example.com',
+      password: 'Password123!',
+      role: 'admin',
+      adminInviteCode: inviteRes.body.inviteCode,
+    });
+    assert.equal(replayAttempt.status, 403);
   });
 });
