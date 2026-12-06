@@ -40,12 +40,23 @@ export default function ProjectsWorkspacePage() {
   const [newProjectDeadline, setNewProjectDeadline] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
 
+  const [assignmentRequests, setAssignmentRequests] = useState([]);
+  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [reqProjectName, setReqProjectName] = useState('');
+  const [reqRole, setReqRole] = useState('editor');
+  const [reqReason, setReqReason] = useState('');
+  const [requestingProject, setRequestingProject] = useState(false);
+
   async function loadProjects() {
     setError('');
     try {
-      const res = await apiRequest('/api/projects');
+      const [res, reqRes] = await Promise.all([
+        apiRequest('/api/projects'),
+        apiRequest('/api/projects/assignment-requests').catch(() => ({ requests: [] })),
+      ]);
       const list = res.projects || [];
       setProjects(list);
+      setAssignmentRequests(reqRes.requests || []);
       if (list.length > 0 && !selectedUuid) {
         setSelectedUuid(list[0].uuid);
       }
@@ -170,6 +181,33 @@ export default function ProjectsWorkspacePage() {
     }
   }
 
+  async function handleRequestAssignment(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setRequestingProject(true);
+    try {
+      const res = await apiRequest('/api/projects/request-assignment', {
+        method: 'POST',
+        body: JSON.stringify({
+          projectName: reqProjectName,
+          requestedRole: reqRole,
+          reason: reqReason,
+        }),
+      });
+      setNotice(res.message);
+      showFlash?.(res.message, 'success');
+      setReqProjectName('');
+      setReqReason('');
+      setShowRequestForm(false);
+      await loadProjects();
+    } catch (err) {
+      setError(err.message || 'Failed to submit project request.');
+    } finally {
+      setRequestingProject(false);
+    }
+  }
+
   const heading =
     user?.role === 'manager'
       ? 'Manager Project Workspace'
@@ -216,13 +254,21 @@ export default function ProjectsWorkspacePage() {
                 ))}
               </select>
             )}
-            {user?.role === 'admin' && (
+            {user?.role === 'admin' ? (
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setShowCreateProject((prev) => !prev)}
               >
                 {showCreateProject ? 'Close Create Form' : '+ Create Project'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowRequestForm((prev) => !prev)}
+              >
+                {showRequestForm ? 'Hide Request Form' : '+ Ask Admin for Project'}
               </button>
             )}
           </div>
@@ -281,9 +327,111 @@ export default function ProjectsWorkspacePage() {
           <p className="muted">
             {user?.role === 'admin'
               ? 'No projects created yet. Click "+ Create Project" above to create your first project.'
-              : 'You are not assigned to any projects yet. Ask an Administrator to assign you to a project.'}
+              : 'You are not assigned to any projects yet. Submit a project request below to notify the Administrator.'}
           </p>
         ) : null}
+
+        {user?.role !== 'admin' && (projects.length === 0 || showRequestForm) && (
+          <form
+            onSubmit={handleRequestAssignment}
+            style={{
+              marginTop: 12,
+              padding: 14,
+              borderRadius: 10,
+              background: 'var(--surface-muted)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '0.96rem' }}>
+              Ask Administrator to Assign You a Project
+            </h3>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="text"
+                className="input"
+                required
+                minLength={2}
+                maxLength={120}
+                placeholder="Project name or task you want assigned"
+                value={reqProjectName}
+                onChange={(e) => setReqProjectName(e.target.value)}
+                style={{ flex: '2 1 220px' }}
+              />
+              <select
+                className="select"
+                value={reqRole}
+                onChange={(e) => setReqRole(e.target.value)}
+                style={{ flex: '1 1 150px' }}
+              >
+                <option value="editor">Editor (Upload &amp; Edit)</option>
+                <option value="viewer">Viewer (Read-Only)</option>
+                <option value="manager">Manager</option>
+              </select>
+              <input
+                type="text"
+                className="input"
+                maxLength={500}
+                placeholder="Reason / message for Admin (optional)"
+                value={reqReason}
+                onChange={(e) => setReqReason(e.target.value)}
+                style={{ flex: '2 1 220px' }}
+              />
+              <button type="submit" className="btn btn-primary" disabled={requestingProject}>
+                {requestingProject ? 'Sending…' : 'Send Project Request to Admin'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {user?.role !== 'admin' && assignmentRequests.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: '0.95rem' }}>
+              My Project Assignment Requests ({assignmentRequests.length})
+            </h3>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Requested Project</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Admin Decision / Assigned Project</th>
+                    <th>Requested At</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {assignmentRequests.map((r) => (
+                    <tr key={r.id}>
+                      <td>
+                        <strong>{r.requestedProjectName}</strong>
+                        {r.reason && <div className="muted">{r.reason}</div>}
+                      </td>
+                      <td>{r.requestedRole}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            r.status === 'approved'
+                              ? 'badge-success'
+                              : r.status === 'denied'
+                                ? 'badge-danger'
+                                : 'badge-warn'
+                          }`}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                      <td>
+                        {r.assignedProjectName ? <strong>{r.assignedProjectName}</strong> : '—'}
+                        {r.decisionNote && <div className="muted">{r.decisionNote}</div>}
+                      </td>
+                      <td>{formatDateTime(r.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
 
       {detail && (

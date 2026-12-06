@@ -13,6 +13,7 @@ import { Notification } from '../src/models/Notification.js';
 import { Project } from '../src/models/Project.js';
 import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { AdminInvite } from '../src/models/AdminInvite.js';
+import { ProjectRequest } from '../src/models/ProjectRequest.js';
 import { verifyAuditChain } from '../src/services/auditService.js';
 import { setMailTransporterForTest } from '../src/services/notificationService.js';
 
@@ -43,6 +44,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       Project.syncIndexes(),
       SecurityEvent.syncIndexes(),
       AdminInvite.syncIndexes(),
+      ProjectRequest.syncIndexes(),
     ]);
     app = createApp();
   });
@@ -66,6 +68,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       Project.deleteMany({}),
       SecurityEvent.deleteMany({}),
       AdminInvite.deleteMany({}),
+      ProjectRequest.deleteMany({}),
     ]);
   });
 
@@ -1226,5 +1229,82 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       grantPermission: 'download',
     });
     assert.equal(viewerGrantAttempt.status, 403);
+  });
+
+  it('allows non-admin roles to request project assignment and lets Admin approve/assign safely', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    await User.create({
+      name: 'Admin Approver',
+      email: 'admin.approver@example.com',
+      passwordHash: await bcrypt.hash('Password123!', 10),
+      role: 'admin',
+    });
+
+    const adminAgent = request.agent(app);
+    assert.equal(
+      (
+        await adminAgent.post('/api/auth/login').send({
+          email: 'admin.approver@example.com',
+          password: 'Password123!',
+          expectedRole: 'admin',
+        })
+      ).status,
+      200
+    );
+
+    const editorAgent = request.agent(app);
+    assert.equal(
+      (
+        await editorAgent.post('/api/auth/register').send({
+          name: 'Eli Editor',
+          email: 'eli@example.com',
+          password: 'Password123!',
+          role: 'editor',
+        })
+      ).status,
+      201
+    );
+    await editorAgent.post('/api/auth/login').send({
+      email: 'eli@example.com',
+      password: 'Password123!',
+    });
+
+    // Editor asks Admin for a project assignment
+    const reqRes = await editorAgent.post('/api/projects/request-assignment').send({
+      projectName: 'Cloud Migration Vault',
+      requestedRole: 'editor',
+      reason: 'Need workspace to upload migration docs',
+    });
+    assert.equal(reqRes.status, 201);
+    const requestId = reqRes.body.request.id;
+
+    // Non-admin cannot decide project assignment requests (403)
+    const selfApprove = await editorAgent
+      .post(`/api/admin/project-requests/${requestId}/decide`)
+      .send({ decision: 'approve' });
+    assert.equal(selfApprove.status, 403);
+
+    // Admin sees the request and approves by creating & assigning the project
+    const listRes = await adminAgent.get('/api/projects/assignment-requests');
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.requests.length, 1);
+
+    const approveRes = await adminAgent
+      .post(`/api/admin/project-requests/${requestId}/decide`)
+      .send({
+        decision: 'approve',
+        projectUuid: '__new__',
+        projectRole: 'editor',
+        decisionNote: 'Welcome aboard',
+      });
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.body.status, 'approved');
+
+    // Eli now sees the assigned project in /api/projects and receives PROJECT_ASSIGNED notification
+    const eliProjects = await editorAgent.get('/api/projects');
+    assert.equal(eliProjects.status, 200);
+    assert.equal(eliProjects.body.projects.length, 1);
+    assert.equal(eliProjects.body.projects[0].name, 'Cloud Migration Vault');
+    assert.equal(eliProjects.body.projects[0].myProjectRole, 'editor');
   });
 });

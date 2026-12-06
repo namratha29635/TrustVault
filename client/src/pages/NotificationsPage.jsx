@@ -329,6 +329,11 @@ export default function NotificationsPage() {
                       Open Project Workspace
                     </Link>
                   )}
+                  {n.type === 'ACCESS_REQUEST' && !n.documentUuid && user?.role === 'admin' && (
+                    <Link className="btn btn-primary btn-sm" to="/admin/projects">
+                      Review Project Request
+                    </Link>
+                  )}
                   {n.documentUuid && n.type !== 'ACCESS_REVOKED' && (
                     <Link className="btn btn-primary btn-sm" to={`/documents/${n.documentUuid}`}>
                       Open Document

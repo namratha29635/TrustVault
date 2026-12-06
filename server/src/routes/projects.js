@@ -1,6 +1,7 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import { Project } from '../models/Project.js';
+import { ProjectRequest } from '../models/ProjectRequest.js';
 import { Document } from '../models/Document.js';
 import { User } from '../models/User.js';
 import { requireAuth, requireRoles, getClientIp } from '../middleware/auth.js';
@@ -155,6 +156,118 @@ router.post('/', requireAuth, requireRoles('admin'), async (req, res, next) => {
         status: project.status,
         deadline: project.deadline || null,
         createdAt: project.createdAt,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// List project assignment requests (Admin sees all; non-admin sees their own outgoing requests)
+router.get('/assignment-requests', requireAuth, async (req, res, next) => {
+  try {
+    const filter = req.user.role === 'admin' ? {} : { requesterId: req.user._id };
+    const requests = await ProjectRequest.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+    return res.status(200).json({
+      requests: requests.map((r) => ({
+        id: r._id,
+        requesterId: r.requesterId,
+        requesterEmail: r.requesterEmail,
+        requesterName: r.requesterName,
+        requesterRole: r.requesterRole,
+        requestedProjectName: r.requestedProjectName,
+        requestedRole: r.requestedRole,
+        reason: r.reason || '',
+        status: r.status,
+        assignedProjectUuid: r.assignedProjectUuid || null,
+        assignedProjectName: r.assignedProjectName || null,
+        decisionNote: r.decisionNote || '',
+        decidedAt: r.decidedAt || null,
+        createdAt: r.createdAt,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Non-admin users (User, Manager, Editor, Viewer) ask Admin to assign them a project
+router.post('/request-assignment', requireAuth, async (req, res, next) => {
+  try {
+    const requestedProjectName =
+      typeof req.body?.projectName === 'string' ? req.body.projectName.trim().slice(0, 120) : '';
+    const requestedRole =
+      typeof req.body?.requestedRole === 'string'
+        ? req.body.requestedRole.trim().toLowerCase()
+        : 'editor';
+    const reason =
+      typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+
+    if (requestedProjectName.length < 2) {
+      return res
+        .status(400)
+        .json({ error: 'Please enter the project name or task you want assigned (min 2 chars).' });
+    }
+    if (!['editor', 'viewer', 'manager'].includes(requestedRole)) {
+      return res.status(400).json({ error: 'Requested role must be editor, viewer, or manager.' });
+    }
+
+    const existingPending = await ProjectRequest.findOne({
+      requesterId: req.user._id,
+      requestedProjectName,
+      status: 'pending',
+    });
+    if (existingPending) {
+      return res
+        .status(409)
+        .json({ error: 'You already have a pending request for this project name.' });
+    }
+
+    const created = await ProjectRequest.create({
+      requesterId: req.user._id,
+      requesterEmail: req.user.email,
+      requesterName: req.user.name,
+      requesterRole: req.user.role,
+      requestedProjectName,
+      requestedRole,
+      reason,
+    });
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'PROJECT_ASSIGNMENT_REQUESTED',
+      details: `Requested project "${requestedProjectName}" as ${requestedRole}${reason ? `: ${reason}` : ''}`,
+      ipAddress: getClientIp(req),
+    });
+
+    const activeAdmins = await User.find({ role: 'admin', status: 'active' })
+      .select('_id email')
+      .lean();
+    for (const adm of activeAdmins) {
+      await notifyUser({
+        userId: adm._id,
+        email: adm.email,
+        type: 'ACCESS_REQUEST',
+        title: `Project request from ${req.user.name}: "${requestedProjectName}"`.slice(0, 140),
+        message: `${req.user.name} (${req.user.email}, role: ${req.user.role}) asked to be assigned project "${requestedProjectName}" (${requestedRole} access).${
+          reason ? ` Note: "${reason}"` : ''
+        }`.slice(0, 500),
+        senderId: req.user._id,
+        senderEmail: req.user.email,
+        senderName: req.user.name,
+      });
+    }
+
+    return res.status(201).json({
+      message: `Project assignment request "${requestedProjectName}" sent to Administrator.`,
+      request: {
+        id: created._id,
+        requestedProjectName: created.requestedProjectName,
+        requestedRole: created.requestedRole,
+        reason: created.reason,
+        status: created.status,
+        createdAt: created.createdAt,
       },
     });
   } catch (err) {

@@ -7,6 +7,7 @@ import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { Project } from '../models/Project.js';
+import { ProjectRequest } from '../models/ProjectRequest.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { AdminInvite } from '../models/AdminInvite.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
@@ -1063,6 +1064,174 @@ router.post('/admin-invites', async (req, res, next) => {
       expiresAt,
       registerPath,
       registerUrl,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin approves or denies a user's project assignment request (can assign existing project or create one on the spot)
+router.post('/project-requests/:requestId/decide', async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.requestId)) {
+      return res.status(404).json({ error: 'Project request not found.' });
+    }
+
+    const projReq = await ProjectRequest.findById(req.params.requestId);
+    if (!projReq) {
+      return res.status(404).json({ error: 'Project request not found.' });
+    }
+    if (projReq.status !== 'pending') {
+      return res.status(409).json({ error: `Request was already ${projReq.status}.` });
+    }
+
+    const decision = req.body?.decision;
+    if (decision !== 'approve' && decision !== 'deny') {
+      return res.status(400).json({ error: "Decision must be 'approve' or 'deny'." });
+    }
+
+    const decisionNote =
+      typeof req.body?.decisionNote === 'string'
+        ? req.body.decisionNote.trim().slice(0, 500)
+        : '';
+
+    const requester = await User.findById(projReq.requesterId);
+    if (!requester) {
+      return res.status(404).json({ error: 'Requesting user account no longer exists.' });
+    }
+
+    if (decision === 'deny') {
+      projReq.status = 'denied';
+      projReq.decisionNote = decisionNote;
+      projReq.decidedBy = req.user._id;
+      projReq.decidedAt = new Date();
+      await projReq.save();
+
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'PROJECT_ASSIGNMENT_DECIDED',
+        targetUser: requester,
+        details: `Denied project request "${projReq.requestedProjectName}" for ${requester.email}${decisionNote ? `: ${decisionNote}` : ''}`,
+        ipAddress: getClientIp(req),
+      });
+
+      await notifyUser({
+        userId: requester._id,
+        email: requester.email,
+        type: 'REQUEST_DECIDED',
+        title: `Project request declined: "${projReq.requestedProjectName}"`.slice(0, 140),
+        message: `Administrator ${req.user.email} declined your request for "${projReq.requestedProjectName}".${
+          decisionNote ? ` Note: "${decisionNote}"` : ''
+        }`.slice(0, 500),
+        senderId: req.user._id,
+        senderEmail: req.user.email,
+        senderName: req.user.name,
+      });
+
+      return res.status(200).json({ message: 'Project request denied.', status: 'denied' });
+    }
+
+    // Approve: assign to selected projectUuid OR create a new project using createProjectName / requestedProjectName
+    const projectRole = ['editor', 'viewer', 'manager'].includes(req.body?.projectRole)
+      ? req.body.projectRole
+      : projReq.requestedRole;
+    let deadline = null;
+    if (req.body?.deadline) {
+      const parsed = new Date(req.body.deadline);
+      if (Number.isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid deadline date.' });
+      }
+      deadline = parsed;
+    }
+
+    let project = null;
+    const rawProjectUuid =
+      typeof req.body?.projectUuid === 'string' ? req.body.projectUuid.trim() : '';
+    if (rawProjectUuid && rawProjectUuid !== '__new__') {
+      project = await Project.findOne({ uuid: rawProjectUuid });
+      if (!project) {
+        return res.status(404).json({ error: 'Selected project not found.' });
+      }
+    } else {
+      const newName =
+        typeof req.body?.createProjectName === 'string' && req.body.createProjectName.trim().length >= 2
+          ? req.body.createProjectName.trim().slice(0, 120)
+          : projReq.requestedProjectName;
+      project = await Project.create({
+        name: newName,
+        description: projReq.reason || `Created for ${requester.email} project request`,
+        deadline,
+        createdBy: req.user._id,
+        members: [],
+      });
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'PROJECT_CREATED',
+        projectUuid: project.uuid,
+        details: `Created project "${project.name}" while approving ${requester.email}'s request`,
+        ipAddress: getClientIp(req),
+      });
+    }
+
+    const existingMember = project.members.find((m) => String(m.userId) === String(requester._id));
+    if (existingMember) {
+      existingMember.projectRole = projectRole;
+      if (deadline) existingMember.deadline = deadline;
+      if (decisionNote) existingMember.assignmentNote = decisionNote;
+    } else {
+      project.members.push({
+        userId: requester._id,
+        projectRole,
+        workStatus: 'not_started',
+        deadline: deadline || project.deadline || null,
+        assignmentNote: decisionNote,
+      });
+    }
+    await project.save();
+
+    projReq.status = 'approved';
+    projReq.assignedProjectUuid = project.uuid;
+    projReq.assignedProjectName = project.name;
+    projReq.decisionNote = decisionNote;
+    projReq.decidedBy = req.user._id;
+    projReq.decidedAt = new Date();
+    await projReq.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'PROJECT_ASSIGNMENT_DECIDED',
+      projectUuid: project.uuid,
+      targetUser: requester,
+      details: `Approved and assigned ${requester.email} to "${project.name}" as ${projectRole}`,
+      ipAddress: getClientIp(req),
+    });
+
+    const effectiveDeadline =
+      (existingMember ? existingMember.deadline : deadline || project.deadline) || null;
+    await notifyUser({
+      userId: requester._id,
+      email: requester.email,
+      type: 'PROJECT_ASSIGNED',
+      title: `Project request approved: "${project.name}" (${projectRole})`.slice(0, 140),
+      message: `Administrator ${req.user.email} approved your request and assigned you to "${project.name}" as ${projectRole}.${
+        effectiveDeadline
+          ? ` Deadline: ${effectiveDeadline.toISOString().slice(0, 16).replace('T', ' ')} UTC.`
+          : ''
+      }${decisionNote ? ` Note: "${decisionNote}"` : ''}`.slice(0, 500),
+      projectUuid: project.uuid,
+      senderId: req.user._id,
+      senderEmail: req.user.email,
+      senderName: req.user.name,
+    });
+
+    return res.status(200).json({
+      message: `Approved request and assigned ${requester.email} to "${project.name}" (${projectRole}).`,
+      status: 'approved',
+      projectUuid: project.uuid,
+      projectName: project.name,
     });
   } catch (err) {
     return next(err);
