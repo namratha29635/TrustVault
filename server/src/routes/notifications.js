@@ -88,7 +88,7 @@ router.post('/message', requireAuth, async (req, res, next) => {
     }
 
     const targetUser = await User.findOne({ email: recipientEmail });
-    if (!targetUser || targetUser.status !== 'active') {
+    if (!targetUser || (targetUser.status || 'active') !== 'active') {
       return res.status(404).json({ error: 'Active recipient account not found with that email.' });
     }
 
