@@ -1,5 +1,6 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { ThemeToggleButton } from '../context/ThemeContext.jsx';
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -25,6 +26,7 @@ export default function Navbar() {
 
       {user ? (
         <div className="navbar-user">
+          <ThemeToggleButton />
           <span>
             {user.name} ({user.email})
           </span>
@@ -34,6 +36,7 @@ export default function Navbar() {
         </div>
       ) : (
         <nav className="navbar-auth-actions" aria-label="Account Actions">
+          <ThemeToggleButton />
           <NavLink to="/login" className="btn btn-ghost-light">
             Log in
           </NavLink>

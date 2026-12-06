@@ -1,5 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
+import { ThemeToggleButton } from '../context/ThemeContext.jsx';
 
 function roleBadgeStyle(role) {
   switch (role) {
@@ -47,7 +48,10 @@ export default function Sidebar() {
     <aside className="sidebar" aria-label="Primary Sidebar Navigation">
       <div className="sidebar-brand">
         <span className="sidebar-logo">TrustVault</span>
-        <span className="badge badge-info">Zero-Trust</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <ThemeToggleButton compact variant="sidebar" />
+          <span className="badge badge-info">Zero-Trust</span>
+        </div>
       </div>
 
       <div className="sidebar-profile">
@@ -169,7 +173,8 @@ export default function Sidebar() {
       </nav>
 
       <div className="sidebar-footer">
-        <div style={{ fontSize: '0.76rem', color: '#94a3b8' }}>
+        <ThemeToggleButton variant="sidebar" />
+        <div style={{ fontSize: '0.76rem', color: 'var(--sidebar-muted)' }}>
           Server-verified sessions · SHA-256 append-only audit log
         </div>
         <button type="button" className="btn btn-secondary" onClick={handleLogout}>

@@ -102,7 +102,7 @@ export default function LandingPage() {
               <Link to="/register" className="btn btn-primary btn-lg">
                 Create Account
               </Link>
-              <Link to="/login" className="btn btn-ghost-light btn-lg">
+              <Link to="/login" className="btn btn-stage-secondary btn-lg">
                 Sign In to Vault
               </Link>
             </div>
@@ -139,14 +139,14 @@ export default function LandingPage() {
           <div className="row-actions">
             <button
               type="button"
-              className="btn btn-ghost-light btn-sm"
+              className="btn btn-stage-secondary btn-sm"
               onClick={() => setPaused((p) => !p)}
             >
               {paused ? 'Resume Auto-Play' : 'Pause'}
             </button>
             <button
               type="button"
-              className="btn btn-ghost-light btn-sm"
+              className="btn btn-stage-secondary btn-sm"
               onClick={goPrev}
               aria-label="Previous feature"
             >

@@ -296,12 +296,8 @@ export default function NotificationsPage() {
             {displayedList.map((n) => (
               <div
                 key={n.id}
-                className="card"
-                style={{
-                  marginBottom: 0,
-                  background: filter === 'sent' || n.read ? 'var(--surface)' : '#eff6ff',
-                  borderColor: filter === 'sent' || n.read ? 'var(--border)' : '#93c5fd',
-                }}
+                className={`card ${filter !== 'sent' && !n.read ? 'notif-unread' : ''}`}
+                style={{ marginBottom: 0 }}
               >
                 <div className="card-header" style={{ marginBottom: 6 }}>
                   <div className="row-actions">
