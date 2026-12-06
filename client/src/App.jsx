@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import Navbar from './components/Navbar.jsx';
 import Sidebar from './components/Sidebar.jsx';
+import VaultBackground3D from './components/VaultBackground3D.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import RegisterPage from './pages/RegisterPage.jsx';
 import SetupPasswordPage from './pages/SetupPasswordPage.jsx';
@@ -95,9 +96,10 @@ function AppShell() {
 
   if (!user) {
     return (
-      <>
+      <div className="public-stage-3d">
+        <VaultBackground3D />
         <Navbar />
-        <main className="container">
+        <main className="container stage-content">
           <FlashBanner />
           <Routes>
             <Route
@@ -135,14 +137,15 @@ function AppShell() {
             />
           </Routes>
         </main>
-      </>
+      </div>
     );
   }
 
   return (
     <div className="app-shell">
+      <VaultBackground3D subtle />
       <Sidebar />
-      <main className="main-workspace">
+      <main className="main-workspace stage-content">
         <FlashBanner />
         <Routes>
           <Route path="/" element={<DashboardPage />} />

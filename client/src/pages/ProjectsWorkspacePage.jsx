@@ -34,6 +34,12 @@ export default function ProjectsWorkspacePage() {
   const [myStatusNote, setMyStatusNote] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
+  const [showCreateProject, setShowCreateProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectDesc, setNewProjectDesc] = useState('');
+  const [newProjectDeadline, setNewProjectDeadline] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
+
   async function loadProjects() {
     setError('');
     try {
@@ -134,6 +140,36 @@ export default function ProjectsWorkspacePage() {
     }
   }
 
+  async function handleAdminCreateProject(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setCreatingProject(true);
+    try {
+      const res = await apiRequest('/api/projects', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newProjectName,
+          description: newProjectDesc,
+          deadline: newProjectDeadline ? new Date(newProjectDeadline).toISOString() : null,
+        }),
+      });
+      const msg = `Created project "${res.project.name}".`;
+      setNotice(msg);
+      showFlash?.(msg, 'success');
+      setNewProjectName('');
+      setNewProjectDesc('');
+      setNewProjectDeadline('');
+      setShowCreateProject(false);
+      await loadProjects();
+      setSelectedUuid(res.project.uuid);
+    } catch (err) {
+      setError(err.message || 'Failed to create project.');
+    } finally {
+      setCreatingProject(false);
+    }
+  }
+
   const heading =
     user?.role === 'manager'
       ? 'Manager Project Workspace'
@@ -165,28 +201,87 @@ export default function ProjectsWorkspacePage() {
               project documents.
             </div>
           </div>
-          {projects.length > 0 && (
-            <select
-              className="select"
-              value={selectedUuid}
-              onChange={(e) => setSelectedUuid(e.target.value)}
-              style={{ width: 'auto', minWidth: 220 }}
-            >
-              {projects.map((p) => (
-                <option key={p.uuid} value={p.uuid}>
-                  {p.name} ({p.myProjectRole || user?.role})
-                </option>
-              ))}
-            </select>
-          )}
+          <div className="row-actions">
+            {projects.length > 0 && (
+              <select
+                className="select"
+                value={selectedUuid}
+                onChange={(e) => setSelectedUuid(e.target.value)}
+                style={{ width: 'auto', minWidth: 220 }}
+              >
+                {projects.map((p) => (
+                  <option key={p.uuid} value={p.uuid}>
+                    {p.name} ({p.myProjectRole || user?.role})
+                  </option>
+                ))}
+              </select>
+            )}
+            {user?.role === 'admin' && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowCreateProject((prev) => !prev)}
+              >
+                {showCreateProject ? 'Close Create Form' : '+ Create Project'}
+              </button>
+            )}
+          </div>
         </div>
+
+        {user?.role === 'admin' && showCreateProject && (
+          <form
+            onSubmit={handleAdminCreateProject}
+            style={{
+              display: 'flex',
+              gap: 10,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              marginBottom: 16,
+              padding: 14,
+              borderRadius: 10,
+              background: 'var(--surface-muted)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <input
+              type="text"
+              className="input"
+              placeholder="New project name"
+              required
+              minLength={2}
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              style={{ flex: '1 1 200px' }}
+            />
+            <input
+              type="text"
+              className="input"
+              placeholder="Description (optional)"
+              value={newProjectDesc}
+              onChange={(e) => setNewProjectDesc(e.target.value)}
+              style={{ flex: '2 1 220px' }}
+            />
+            <input
+              type="datetime-local"
+              className="input"
+              title="Optional deadline"
+              value={newProjectDeadline}
+              onChange={(e) => setNewProjectDeadline(e.target.value)}
+              style={{ flex: '1 1 190px' }}
+            />
+            <button type="submit" className="btn btn-primary" disabled={creatingProject}>
+              {creatingProject ? 'Creating…' : 'Create Project'}
+            </button>
+          </form>
+        )}
 
         {loading ? (
           <p className="muted">Loading assigned projects…</p>
         ) : projects.length === 0 ? (
           <p className="muted">
-            You are not assigned to any projects yet. Ask an Administrator to assign you to a
-            project.
+            {user?.role === 'admin'
+              ? 'No projects created yet. Click "+ Create Project" above to create your first project.'
+              : 'You are not assigned to any projects yet. Ask an Administrator to assign you to a project.'}
           </p>
         ) : null}
       </div>

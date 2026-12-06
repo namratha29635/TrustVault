@@ -36,6 +36,8 @@ export default function AdminUsersPage() {
   const [assignTarget, setAssignTarget] = useState(null);
   const [assignForm, setAssignForm] = useState({
     projectUuid: '',
+    newProjectName: '',
+    newProjectDesc: '',
     projectRole: 'editor',
     deadline: '',
     assignmentNote: '',
@@ -147,7 +149,9 @@ export default function AdminUsersPage() {
     const defaultRole =
       u.role === 'manager' ? 'manager' : u.role === 'viewer' ? 'viewer' : 'editor';
     setAssignForm({
-      projectUuid: projects[0]?.uuid || '',
+      projectUuid: projects[0]?.uuid || '__new__',
+      newProjectName: '',
+      newProjectDesc: '',
       projectRole: defaultRole,
       deadline: '',
       assignmentNote: '',
@@ -159,12 +163,29 @@ export default function AdminUsersPage() {
     if (!assignTarget) return;
     setError('');
     try {
+      let targetProjectUuid = assignForm.projectUuid;
+      const deadlineIso = assignForm.deadline
+        ? new Date(assignForm.deadline).toISOString()
+        : null;
+
+      if (targetProjectUuid === '__new__') {
+        const created = await apiRequest('/api/projects', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: assignForm.newProjectName,
+            description: assignForm.newProjectDesc,
+            deadline: deadlineIso,
+          }),
+        });
+        targetProjectUuid = created.project.uuid;
+      }
+
       const res = await apiRequest(`/api/admin/users/${assignTarget.id}/assign-project`, {
         method: 'POST',
         body: JSON.stringify({
-          projectUuid: assignForm.projectUuid,
+          projectUuid: targetProjectUuid,
           projectRole: assignForm.projectRole,
-          deadline: assignForm.deadline ? new Date(assignForm.deadline).toISOString() : null,
+          deadline: deadlineIso,
           assignmentNote: assignForm.assignmentNote,
         }),
       });
@@ -336,12 +357,7 @@ export default function AdminUsersPage() {
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={() => openAssignProjectModal(u)}
-                            disabled={projects.length === 0}
-                            title={
-                              projects.length === 0
-                                ? 'Create a project first in Projects'
-                                : 'Assign a project with role & deadline'
-                            }
+                            title="Assign an existing project or create a new one with role & deadline"
                           >
                             Assign Project
                           </button>
@@ -633,8 +649,46 @@ export default function AdminUsersPage() {
                       {p.name} ({p.status})
                     </option>
                   ))}
+                  <option value="__new__">+ Create New Project &amp; Assign Now</option>
                 </select>
               </div>
+              {assignForm.projectUuid === '__new__' && (
+                <>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="ap-new-name">
+                      New Project Name
+                    </label>
+                    <input
+                      id="ap-new-name"
+                      type="text"
+                      className="input"
+                      required
+                      minLength={2}
+                      placeholder="e.g. Q4 Security Review"
+                      value={assignForm.newProjectName}
+                      onChange={(e) =>
+                        setAssignForm({ ...assignForm, newProjectName: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="ap-new-desc">
+                      New Project Description (Optional)
+                    </label>
+                    <input
+                      id="ap-new-desc"
+                      type="text"
+                      className="input"
+                      maxLength={500}
+                      placeholder="Short summary of deliverables"
+                      value={assignForm.newProjectDesc}
+                      onChange={(e) =>
+                        setAssignForm({ ...assignForm, newProjectDesc: e.target.value })
+                      }
+                    />
+                  </div>
+                </>
+              )}
               <div className="form-group">
                 <label className="form-label" htmlFor="ap-role">
                   Project Permission / Role
