@@ -30,9 +30,25 @@ export default function ProjectsWorkspacePage() {
 
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState('viewer');
+  const [memberDeadline, setMemberDeadline] = useState('');
+  const [memberNote, setMemberNote] = useState('');
   const [myWorkStatus, setMyWorkStatus] = useState('not_started');
   const [myStatusNote, setMyStatusNote] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const [editingProjectModal, setEditingProjectModal] = useState(false);
+  const [editProjectForm, setEditProjectForm] = useState({ name: '', description: '', deadline: '' });
+
+  const [permDoc, setPermDoc] = useState(null);
+  const [permUserId, setPermUserId] = useState('');
+  const [permFlags, setPermFlags] = useState({
+    view: true,
+    upload: false,
+    edit: false,
+    download: false,
+    share: false,
+    delete: false,
+  });
 
   const [showCreateProject, setShowCreateProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -127,13 +143,101 @@ export default function ProjectsWorkspacePage() {
     try {
       await apiRequest(`/api/projects/${selectedUuid}/members`, {
         method: 'POST',
-        body: JSON.stringify({ email: memberEmail, projectRole: memberRole }),
+        body: JSON.stringify({
+          email: memberEmail,
+          projectRole: memberRole,
+          deadline: memberDeadline ? new Date(memberDeadline).toISOString() : undefined,
+          assignmentNote: memberNote,
+        }),
       });
       setNotice(`Assigned ${memberEmail} as ${memberRole}.`);
       setMemberEmail('');
+      setMemberDeadline('');
+      setMemberNote('');
       await loadSelectedProject(selectedUuid);
     } catch (err) {
       setError(err.message || 'Failed to add member.');
+    }
+  }
+
+  async function handleMemberRoleSwitch(member, nextRole) {
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/projects/${selectedUuid}/members`, {
+        method: 'POST',
+        body: JSON.stringify({ email: member.email, projectRole: nextRole }),
+      });
+      setNotice(`Updated ${member.email} to ${nextRole}.`);
+      await loadSelectedProject(selectedUuid);
+    } catch (err) {
+      setError(err.message || 'Could not change member role.');
+    }
+  }
+
+  function openEditProjectDetails() {
+    if (!detail?.project) return;
+    setEditProjectForm({
+      name: detail.project.name || '',
+      description: detail.project.description || '',
+      deadline: detail.project.deadline
+        ? new Date(detail.project.deadline).toISOString().slice(0, 16)
+        : '',
+    });
+    setEditingProjectModal(true);
+  }
+
+  async function handleSaveProjectDetails(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/projects/${selectedUuid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editProjectForm.name,
+          description: editProjectForm.description,
+          deadline: editProjectForm.deadline
+            ? new Date(editProjectForm.deadline).toISOString()
+            : null,
+        }),
+      });
+      setNotice(`Updated project "${editProjectForm.name}".`);
+      setEditingProjectModal(false);
+      await Promise.all([loadProjects(), loadSelectedProject(selectedUuid)]);
+    } catch (err) {
+      setError(err.message || 'Could not update project.');
+    }
+  }
+
+  function openPermModal(doc) {
+    setPermDoc(doc);
+    setPermUserId(detail?.project?.members?.[0]?.userId || '');
+    setPermFlags({
+      view: true,
+      upload: false,
+      edit: false,
+      download: false,
+      share: false,
+      delete: false,
+    });
+  }
+
+  async function handleSaveDocPermissions(e) {
+    e.preventDefault();
+    if (!permDoc || !permUserId) return;
+    setError('');
+    setNotice('');
+    try {
+      await apiRequest(`/api/projects/${selectedUuid}/documents/${permDoc.uuid}/permissions`, {
+        method: 'PUT',
+        body: JSON.stringify({ userId: permUserId, ...permFlags }),
+      });
+      setNotice(`Updated granular permissions on "${permDoc.originalName}".`);
+      setPermDoc(null);
+      await loadSelectedProject(selectedUuid);
+    } catch (err) {
+      setError(err.message || 'Could not update document permissions.');
     }
   }
 
@@ -488,11 +592,22 @@ export default function ProjectsWorkspacePage() {
                   </div>
                 )}
               </div>
-              {detail.project.mySubmittedAt && (
-                <span className="badge badge-success">
-                  Submitted {formatDateTime(detail.project.mySubmittedAt)}
-                </span>
-              )}
+              <div className="row-actions">
+                {detail.project.canManage && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={openEditProjectDetails}
+                  >
+                    Edit Project
+                  </button>
+                )}
+                {detail.project.mySubmittedAt && (
+                  <span className="badge badge-success">
+                    Submitted {formatDateTime(detail.project.mySubmittedAt)}
+                  </span>
+                )}
+              </div>
             </div>
 
             {detail.project.myProjectRole && (
@@ -598,9 +713,20 @@ export default function ProjectsWorkspacePage() {
                         <td>{formatBytes(d.sizeBytes)}</td>
                         <td>{formatDateTime(d.updatedAt)}</td>
                         <td>
-                          <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
-                            Open
-                          </Link>
+                          <div className="row-actions">
+                            <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
+                              Open
+                            </Link>
+                            {detail.project.canManage && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => openPermModal(d)}
+                              >
+                                Permissions
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -633,12 +759,28 @@ export default function ProjectsWorkspacePage() {
                   className="select"
                   value={memberRole}
                   onChange={(e) => setMemberRole(e.target.value)}
-                  style={{ flex: '1 1 150px' }}
+                  style={{ flex: '1 1 130px' }}
                 >
                   <option value="viewer">Viewer</option>
                   <option value="editor">Editor</option>
                   {user?.role === 'admin' && <option value="manager">Manager</option>}
                 </select>
+                <input
+                  type="datetime-local"
+                  className="input"
+                  title="Optional deadline for this member"
+                  value={memberDeadline}
+                  onChange={(e) => setMemberDeadline(e.target.value)}
+                  style={{ flex: '1 1 180px' }}
+                />
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Instructions (optional)"
+                  value={memberNote}
+                  onChange={(e) => setMemberNote(e.target.value)}
+                  style={{ flex: '2 1 180px' }}
+                />
                 <button type="submit" className="btn btn-primary btn-sm">
                   Assign Member
                 </button>
@@ -664,7 +806,21 @@ export default function ProjectsWorkspacePage() {
                       <td>{m.name}</td>
                       <td>{m.email}</td>
                       <td>
-                        <span className="badge badge-info">{m.projectRole}</span>
+                        {detail.project.canManage &&
+                        (user?.role === 'admin' || m.projectRole !== 'manager') ? (
+                          <select
+                            className="select"
+                            value={m.projectRole}
+                            onChange={(e) => handleMemberRoleSwitch(m, e.target.value)}
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: '0.84rem' }}
+                          >
+                            <option value="viewer">viewer</option>
+                            <option value="editor">editor</option>
+                            {user?.role === 'admin' && <option value="manager">manager</option>}
+                          </select>
+                        ) : (
+                          <span className="badge badge-info">{m.projectRole}</span>
+                        )}
                       </td>
                       <td>
                         <span className={`badge ${workStatusBadgeClass(m.workStatus)}`}>
@@ -705,6 +861,137 @@ export default function ProjectsWorkspacePage() {
             </div>
           )}
         </>
+      )}
+
+      {editingProjectModal && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="card-header">
+              <h2 className="card-title">Edit Assigned Project</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEditingProjectModal(false)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleSaveProjectDetails}>
+              <div className="form-group">
+                <label className="form-label">Project Name</label>
+                <input
+                  type="text"
+                  className="input"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={editProjectForm.name}
+                  onChange={(e) =>
+                    setEditProjectForm({ ...editProjectForm, name: e.target.value })
+                  }
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Description</label>
+                <input
+                  type="text"
+                  className="input"
+                  maxLength={500}
+                  value={editProjectForm.description}
+                  onChange={(e) =>
+                    setEditProjectForm({ ...editProjectForm, description: e.target.value })
+                  }
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Project Deadline (Optional)</label>
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={editProjectForm.deadline}
+                  onChange={(e) =>
+                    setEditProjectForm({ ...editProjectForm, deadline: e.target.value })
+                  }
+                />
+              </div>
+              <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setEditingProjectModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {permDoc && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="card-header">
+              <h2 className="card-title">Document Access: {permDoc.originalName}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setPermDoc(null)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleSaveDocPermissions}>
+              <div className="form-group">
+                <label className="form-label">Project Member</label>
+                <select
+                  className="select"
+                  required
+                  value={permUserId}
+                  onChange={(e) => setPermUserId(e.target.value)}
+                >
+                  {(detail?.project?.members || []).map((m) => (
+                    <option key={m.userId} value={m.userId}>
+                      {m.name} ({m.email}) — {m.projectRole}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-group">
+                <span className="form-label">Permissions</span>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  {['view', 'upload', 'edit', 'download', 'share', 'delete'].map((flag) => (
+                    <label key={flag} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(permFlags[flag])}
+                        onChange={(e) =>
+                          setPermFlags({ ...permFlags, [flag]: e.target.checked })
+                        }
+                      />
+                      <span style={{ textTransform: 'capitalize' }}>{flag}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setPermDoc(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Apply Permissions
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
