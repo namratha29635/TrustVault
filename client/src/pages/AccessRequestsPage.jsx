@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { apiRequest, formatDateTime } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 
 export default function AccessRequestsPage() {
+  const { user } = useAuth();
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -117,10 +119,11 @@ export default function AccessRequestsPage() {
         </form>
       </div>
 
-      <div className="card">
-        <h2 className="card-title" style={{ marginBottom: 12 }}>
-          Incoming Requests for Your Documents ({incoming.length})
-        </h2>
+      {user?.role !== 'viewer' && (
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: 12 }}>
+            Incoming Requests for Your Documents ({incoming.length})
+          </h2>
         {loading ? (
           <p className="muted">Loading…</p>
         ) : incoming.length === 0 ? (
@@ -214,7 +217,8 @@ export default function AccessRequestsPage() {
             </table>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       <div className="card">
         <h2 className="card-title" style={{ marginBottom: 12 }}>

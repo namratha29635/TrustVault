@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import DocumentViewer from '../components/DocumentViewer.jsx';
 import AuditTable from '../components/AuditTable.jsx';
 
 export default function DocumentDetailPage() {
+  const { user } = useAuth();
   const { uuid } = useParams();
   const navigate = useNavigate();
 
@@ -206,12 +208,15 @@ export default function DocumentDetailPage() {
     return <p className="muted">Loading document…</p>;
   }
 
+  const backTo = user?.role === 'viewer' ? '/shared' : '/';
+  const backLabel = user?.role === 'viewer' ? 'Back to Shared With Me' : 'Back to My Documents';
+
   if (!docData) {
     return (
       <div className="card">
         <div className="alert alert-error">{error || 'Access denied.'}</div>
-        <Link className="btn btn-secondary" to="/">
-          Back to My Documents
+        <Link className="btn btn-secondary" to={backTo}>
+          {backLabel}
         </Link>
       </div>
     );
@@ -229,7 +234,7 @@ export default function DocumentDetailPage() {
   return (
     <div>
       <div style={{ marginBottom: 14 }}>
-        <Link to="/">← Back to My Documents</Link>
+        <Link to={backTo}>← {backLabel}</Link>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
