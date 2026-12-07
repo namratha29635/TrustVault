@@ -1423,4 +1423,76 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     });
     assert.equal(relogin.status, 200);
   });
+
+  it('allows direct edit shares for Editors while keeping G1 privacy and G4 owner-only delete/share', async () => {
+    const { agent: owner } = await registerAndAgent({
+      name: 'Owner',
+      email: 'owner.shareedit@example.com',
+    });
+
+    const editor = request.agent(app);
+    await editor.post('/api/auth/register').send({
+      name: 'Eddie',
+      email: 'eddie.edit@example.com',
+      password: 'Password123!',
+      role: 'editor',
+    });
+    await editor.post('/api/auth/login').send({
+      email: 'eddie.edit@example.com',
+      password: 'Password123!',
+    });
+
+    const viewer = request.agent(app);
+    await viewer.post('/api/auth/register').send({
+      name: 'Vicky',
+      email: 'vicky.view@example.com',
+      password: 'Password123!',
+      role: 'viewer',
+    });
+    await viewer.post('/api/auth/login').send({
+      email: 'vicky.view@example.com',
+      password: 'Password123!',
+    });
+
+    const up = await owner
+      .post('/api/documents')
+      .attach('file', Buffer.from('Draft v1'), 'draft.txt');
+    assert.equal(up.status, 201);
+    const docUuid = up.body.document.uuid;
+
+    // Cannot grant edit share to read-only Viewer (400)
+    const badViewerShare = await owner.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'vicky.view@example.com',
+      permission: 'edit',
+    });
+    assert.equal(badViewerShare.status, 400);
+
+    // Share with Editor using edit permission -> Editor can rename, version, comment, NOT delete
+    const goodEditorShare = await owner.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'eddie.edit@example.com',
+      permission: 'edit',
+      message: 'Please edit section 2',
+    });
+    assert.equal(goodEditorShare.status, 201);
+
+    const sharedList = await editor.get('/api/documents/shared-with-me');
+    assert.equal(sharedList.status, 200);
+    assert.equal(sharedList.body.documents[0].canEdit, true);
+
+    const renameRes = await editor
+      .patch(`/api/documents/${docUuid}`)
+      .send({ originalName: 'draft-edited.txt', folder: '/edited' });
+    assert.equal(renameRes.status, 200);
+
+    const v2Res = await editor
+      .post(`/api/documents/${docUuid}/versions`)
+      .attach('file', Buffer.from('Draft v2'), 'draft-v2.txt');
+    assert.equal(v2Res.status, 201);
+
+    assert.equal((await editor.delete(`/api/documents/${docUuid}`)).status, 403);
+
+    // Viewer still cannot view unshared private doc between Owner & Editor (G1)
+    assert.equal((await viewer.get(`/api/documents/${docUuid}`)).status, 403);
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/view`)).status, 403);
+  });
 });

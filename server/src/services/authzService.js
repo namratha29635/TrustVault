@@ -122,13 +122,17 @@ export async function resolveDocumentAccess(user, doc) {
   // Viewers NEVER download unless explicit download permission is granted (G3)
   const canDownload =
     activeShare?.permission === 'download' ||
+    (user.role !== 'viewer' && activeShare?.permission === 'edit') ||
     Boolean(override?.download) ||
     projectRole === 'manager' ||
     projectRole === 'editor';
 
   const canEdit =
     user.role !== 'viewer' &&
-    (Boolean(override?.edit) || projectRole === 'editor' || projectRole === 'manager');
+    (activeShare?.permission === 'edit' ||
+      Boolean(override?.edit) ||
+      projectRole === 'editor' ||
+      projectRole === 'manager');
 
   const canComment =
     user.role !== 'viewer' &&

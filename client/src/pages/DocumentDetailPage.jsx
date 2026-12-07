@@ -465,10 +465,11 @@ export default function DocumentDetailPage() {
                 className="select"
                 value={sharePermission}
                 onChange={(e) => setSharePermission(e.target.value)}
-                style={{ flex: '1 1 150px' }}
+                style={{ flex: '1 1 160px' }}
               >
                 <option value="view">View only</option>
-                <option value="download">View & Download</option>
+                <option value="download">View &amp; Download</option>
+                <option value="edit">View, Download &amp; Edit</option>
               </select>
               <select
                 className="select"
@@ -527,7 +528,11 @@ export default function DocumentDetailPage() {
                         <td>
                           <span
                             className={`badge ${
-                              s.permission === 'download' ? 'badge-success' : 'badge-warn'
+                              s.permission === 'edit'
+                                ? 'badge-info'
+                                : s.permission === 'download'
+                                  ? 'badge-success'
+                                  : 'badge-warn'
                             }`}
                           >
                             {s.permission}

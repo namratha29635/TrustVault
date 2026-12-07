@@ -8,6 +8,7 @@ export default function DashboardPage() {
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [myDocs, setMyDocs] = useState([]);
+  const [sharedToEditDocs, setSharedToEditDocs] = useState([]);
   const [projects, setProjects] = useState([]);
   const [selectedProjectUuid, setSelectedProjectUuid] = useState(
     () => searchParams.get('project') || ''
@@ -22,11 +23,13 @@ export default function DashboardPage() {
   async function loadDocuments() {
     setError('');
     try {
-      const [mineRes, projRes] = await Promise.all([
+      const [mineRes, projRes, sharedRes] = await Promise.all([
         apiRequest('/api/documents/mine'),
         apiRequest('/api/projects'),
+        apiRequest('/api/documents/shared-with-me').catch(() => ({ documents: [] })),
       ]);
       setMyDocs(mineRes.documents);
+      setSharedToEditDocs((sharedRes.documents || []).filter((d) => d.canEdit));
       setProjects(
         (projRes.projects || []).filter(
           (p) =>
@@ -269,6 +272,63 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
+
+      {user?.role !== 'viewer' && sharedToEditDocs.length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">
+                Shared With Me to Edit ({sharedToEditDocs.length})
+              </h2>
+              <div className="muted">
+                Documents shared by colleagues with Edit permission so you can rename, organize
+                folders, or upload new versions.
+              </div>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Document</th>
+                  <th>Shared By</th>
+                  <th>Project / Folder</th>
+                  <th>Permission</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sharedToEditDocs.map((doc) => (
+                  <tr key={doc.uuid}>
+                    <td>
+                      <strong>{doc.originalName}</strong>{' '}
+                      <span className="badge badge-neutral">v{doc.currentVersion || 1}</span>
+                      <div className="mono muted">{doc.uuid}</div>
+                    </td>
+                    <td>{doc.owner?.email}</td>
+                    <td>
+                      {doc.project ? (
+                        <span className="badge badge-info">{doc.project.name}</span>
+                      ) : (
+                        <span className="muted">Direct Share</span>
+                      )}
+                      <div className="mono muted">{doc.folder || '/'}</div>
+                    </td>
+                    <td>
+                      <span className="badge badge-info">Can Edit</span>
+                    </td>
+                    <td>
+                      <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
+                        Edit / Upload Version
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

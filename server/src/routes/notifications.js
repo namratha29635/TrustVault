@@ -76,7 +76,9 @@ router.post('/message', requireAuth, async (req, res, next) => {
     const documentUuid =
       typeof req.body?.documentUuid === 'string' ? req.body.documentUuid.trim() : '';
     const grantPermission =
-      req.body?.grantPermission === 'view' || req.body?.grantPermission === 'download'
+      req.body?.grantPermission === 'view' ||
+      req.body?.grantPermission === 'download' ||
+      req.body?.grantPermission === 'edit'
         ? req.body.grantPermission
         : '';
 
@@ -110,6 +112,11 @@ router.post('/message', requireAuth, async (req, res, next) => {
         if (!canManageDocument(req.user, doc, project)) {
           return res.status(403).json({
             error: 'Only document owner, Admin, Project Manager, or share-permitted collaborators can grant access.',
+          });
+        }
+        if (targetUser.role === 'viewer' && grantPermission === 'edit') {
+          return res.status(400).json({
+            error: 'Viewer accounts are read-only and cannot be granted edit access.',
           });
         }
         if (!targetUser._id.equals(doc.ownerId)) {

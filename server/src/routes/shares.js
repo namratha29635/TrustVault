@@ -99,8 +99,8 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
     if (!targetEmail) {
       return res.status(400).json({ error: 'Recipient email is required.' });
     }
-    if (permission !== 'view' && permission !== 'download') {
-      return res.status(400).json({ error: "Permission must be 'view' or 'download'." });
+    if (permission !== 'view' && permission !== 'download' && permission !== 'edit') {
+      return res.status(400).json({ error: "Permission must be 'view', 'download', or 'edit'." });
     }
 
     let expiresAt = null;
@@ -117,6 +117,11 @@ router.post('/documents/:uuid', requireAuth, async (req, res, next) => {
     const targetUser = await User.findOne({ email: targetEmail });
     if (!targetUser) {
       return res.status(404).json({ error: 'No user found with that email address.' });
+    }
+    if (targetUser.role === 'viewer' && permission === 'edit') {
+      return res.status(400).json({
+        error: 'Viewer accounts are read-only and cannot be granted edit permission.',
+      });
     }
 
     if (targetUser._id.equals(doc.ownerId)) {
@@ -409,7 +414,10 @@ router.get('/token/:token/download', requireAuth, async (req, res, next) => {
     const result = await resolveAndGuardShareToken(req, res, 'download');
     if (!result) return;
 
-    if (result.share.permission !== 'download') {
+    const allowDownload =
+      result.share.permission === 'download' ||
+      (result.share.permission === 'edit' && req.user.role !== 'viewer');
+    if (!allowDownload) {
       await recordAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,

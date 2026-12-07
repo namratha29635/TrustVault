@@ -22,7 +22,7 @@ const documentShareSchema = new mongoose.Schema(
     },
     permission: {
       type: String,
-      enum: ['view', 'download'],
+      enum: ['view', 'download', 'edit'],
       required: true,
     },
     shareToken: {

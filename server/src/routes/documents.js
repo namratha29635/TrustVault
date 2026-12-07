@@ -210,7 +210,10 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
       $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
     })
       .sort({ createdAt: -1 })
-      .populate('documentId')
+      .populate({
+        path: 'documentId',
+        populate: { path: 'projectId', select: 'uuid name' },
+      })
       .populate('ownerId', 'name email')
       .lean();
 
@@ -224,7 +227,11 @@ router.get('/shared-with-me', requireAuth, async (req, res, next) => {
         folder: s.documentId.folder || '/',
         currentVersion: s.documentId.currentVersion || 1,
         createdAt: s.documentId.createdAt,
+        project: s.documentId.projectId
+          ? { uuid: s.documentId.projectId.uuid, name: s.documentId.projectId.name }
+          : null,
         permission: s.permission,
+        canEdit: req.user.role !== 'viewer' && s.permission === 'edit',
         shareToken: s.shareToken,
         personalMessage: s.message || '',
         sharedAt: s.createdAt,

@@ -225,7 +225,8 @@ export default function NotificationsPage() {
               >
                 <option value="">Keep current sharing (note only)</option>
                 <option value="view">Also grant View-Only access</option>
-                <option value="download">Also grant View & Download access</option>
+                <option value="download">Also grant View &amp; Download access</option>
+                <option value="edit">Also grant View, Download &amp; Edit access</option>
               </select>
             )}
           </div>
