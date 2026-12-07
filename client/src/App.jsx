@@ -16,6 +16,7 @@ import DocumentDetailPage from './pages/DocumentDetailPage.jsx';
 import SharedTokenPage from './pages/SharedTokenPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
+import ProfilePage from './pages/ProfilePage.jsx';
 import AdminOverviewPage from './pages/admin/AdminOverviewPage.jsx';
 import AdminUsersPage from './pages/admin/AdminUsersPage.jsx';
 import AdminProjectsPage from './pages/admin/AdminProjectsPage.jsx';
@@ -154,6 +155,7 @@ function AppShell() {
           <Route path="/shared" element={<SharedWithMePage />} />
           <Route path="/requests" element={<AccessRequestsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/documents/:uuid" element={<DocumentDetailPage />} />
           <Route path="/shared/:token" element={<SharedTokenPage />} />
           <Route path="/audit" element={<AuditPage />} />

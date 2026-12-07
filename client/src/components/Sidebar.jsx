@@ -53,6 +53,7 @@ function getNavSectionsForRole(role) {
         links: [
           { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/', label: 'My Personal Vault', end: true },
+          { to: '/profile', label: 'Profile & Security' },
         ],
       },
     ];
@@ -74,6 +75,7 @@ function getNavSectionsForRole(role) {
         links: [
           { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/audit', label: 'My Activity Log' },
+          { to: '/profile', label: 'Profile & Security' },
         ],
       },
     ];
@@ -95,6 +97,7 @@ function getNavSectionsForRole(role) {
         links: [
           { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/audit', label: 'My Activity Log' },
+          { to: '/profile', label: 'Profile & Security' },
         ],
       },
     ];
@@ -115,6 +118,7 @@ function getNavSectionsForRole(role) {
         links: [
           { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/audit', label: 'My Activity Log' },
+          { to: '/profile', label: 'Profile & Security' },
         ],
       },
     ];
@@ -136,6 +140,7 @@ function getNavSectionsForRole(role) {
       links: [
         { to: '/notifications', label: 'Notifications', showUnread: true },
         { to: '/audit', label: 'Audit Trail' },
+        { to: '/profile', label: 'Profile & Security' },
       ],
     },
   ];

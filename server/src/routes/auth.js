@@ -399,4 +399,98 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
+// Personal profile update (display name only; strictly prevents role or status self-escalation)
+router.patch('/profile', requireAuth, async (req, res, next) => {
+  try {
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (rawName.length < 2 || rawName.length > 80) {
+      return res.status(400).json({ error: 'Name must be between 2 and 80 characters.' });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ error: 'Account not found.' });
+    }
+
+    user.name = rawName;
+    await user.save();
+
+    await recordAudit({
+      actorId: user._id,
+      actorEmail: user.email,
+      action: 'USER_UPDATED',
+      details: `Updated personal profile name to "${user.name}"`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      message: 'Profile updated successfully.',
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Change own password (verifies current password + records audit & security notification)
+router.post('/change-password', requireAuth, authLimiter, async (req, res, next) => {
+  try {
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required.' });
+    }
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'New password must be between 8 and 128 characters.' });
+    }
+    if (currentPassword === newPassword) {
+      return res
+        .status(400)
+        .json({ error: 'New password must be different from your current password.' });
+    }
+
+    const user = await User.findById(req.user._id).select('+passwordHash');
+    if (!user) {
+      return res.status(404).json({ error: 'Account not found.' });
+    }
+
+    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+    await user.save();
+
+    await recordAudit({
+      actorId: user._id,
+      actorEmail: user.email,
+      action: 'USER_UPDATED',
+      details: 'Password changed via personal security settings',
+      ipAddress: getClientIp(req),
+    });
+
+    await notifyUser({
+      userId: user._id,
+      email: user.email,
+      type: 'ROLE_CHANGED',
+      title: 'TrustVault password updated',
+      message:
+        'Your TrustVault account password was changed from Profile & Security Settings. If you did not perform this change, contact your administrator immediately.',
+    });
+
+    return res.status(200).json({ message: 'Password updated successfully.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 export default router;

@@ -1371,4 +1371,56 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     });
     assert.equal(blockedReg.status, 403);
   });
+
+  it('allows Editors and users to update personal profile and change password without role escalation', async () => {
+    const editorAgent = request.agent(app);
+    assert.equal(
+      (
+        await editorAgent.post('/api/auth/register').send({
+          name: 'Ed Editor',
+          email: 'ed.prof@example.com',
+          password: 'Password123!',
+          role: 'editor',
+        })
+      ).status,
+      201
+    );
+    await editorAgent.post('/api/auth/login').send({
+      email: 'ed.prof@example.com',
+      password: 'Password123!',
+    });
+
+    // Updating profile name works and strictly ignores attempted role/status escalation
+    const profRes = await editorAgent.patch('/api/auth/profile').send({
+      name: 'Edward Editor Updated',
+      role: 'admin',
+      status: 'suspended',
+    });
+    assert.equal(profRes.status, 200);
+    assert.equal(profRes.body.user.name, 'Edward Editor Updated');
+    assert.equal(profRes.body.user.role, 'editor');
+    assert.equal(profRes.body.user.status, 'active');
+
+    // Wrong currentPassword rejected (401)
+    const badPwd = await editorAgent.post('/api/auth/change-password').send({
+      currentPassword: 'WrongPassword!',
+      newPassword: 'NewStrongPassword!99',
+    });
+    assert.equal(badPwd.status, 401);
+
+    // Valid password change succeeds and authenticates with new password
+    const okPwd = await editorAgent.post('/api/auth/change-password').send({
+      currentPassword: 'Password123!',
+      newPassword: 'NewStrongPassword!99',
+    });
+    assert.equal(okPwd.status, 200);
+
+    await editorAgent.post('/api/auth/logout');
+    const relogin = await editorAgent.post('/api/auth/login').send({
+      email: 'ed.prof@example.com',
+      password: 'NewStrongPassword!99',
+      expectedRole: 'editor',
+    });
+    assert.equal(relogin.status, 200);
+  });
 });
