@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 
 export default function SharedWithMePage() {
+  const { user } = useAuth();
   const [sharedDocs, setSharedDocs] = useState([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -32,15 +34,20 @@ export default function SharedWithMePage() {
       d.owner.email.toLowerCase().includes(q) ||
       d.uuid.toLowerCase().includes(q)
   );
+  const downloadableCount = sharedDocs.filter((d) => d.permission === 'download').length;
 
   return (
     <div className="card">
       <div className="card-header">
         <div>
-          <h1 className="card-title">Shared With Me ({sharedDocs.length})</h1>
+          <h1 className="card-title">
+            {user?.role === 'viewer' ? 'Viewer Portal — Shared Documents' : 'Shared With Me'} (
+            {sharedDocs.length})
+          </h1>
           <div className="muted">
-            Documents colleagues shared with your account. Every open/download is checked live on
-            the server.
+            {user?.role === 'viewer'
+              ? 'Read-only access enforced by the server. Downloads require explicit download permission.'
+              : 'Documents colleagues shared with your account. Every open/download is checked live on the server.'}
           </div>
         </div>
         <div className="row-actions">
@@ -57,6 +64,27 @@ export default function SharedWithMePage() {
           </Link>
         </div>
       </div>
+
+      {user?.role === 'viewer' && (
+        <div className="stat-grid">
+          <div className="stat-card">
+            <div className="muted">Authorized Shared Docs</div>
+            <div className="stat-value">{sharedDocs.length}</div>
+          </div>
+          <div className="stat-card">
+            <div className="muted">Download Permitted</div>
+            <div className="stat-value" style={{ color: 'var(--success)' }}>
+              {downloadableCount}
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="muted">View-Only Docs</div>
+            <div className="stat-value" style={{ color: 'var(--warn)' }}>
+              {sharedDocs.length - downloadableCount}
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && <div className="alert alert-error">{error}</div>}
 

@@ -6,7 +6,7 @@ export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next') || '/';
+  const explicitNext = searchParams.get('next');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -15,13 +15,20 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  function defaultHomeForRole(role) {
+    if (role === 'admin') return '/admin';
+    if (role === 'manager' || role === 'editor') return '/projects';
+    if (role === 'viewer') return '/shared';
+    return '/';
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      await login(email, password, expectedRole);
-      navigate(nextPath, { replace: true });
+      const signedInUser = await login(email, password, expectedRole);
+      navigate(explicitNext || defaultHomeForRole(signedInUser?.role), { replace: true });
     } catch (err) {
       setError(err.message || 'Login failed.');
     } finally {

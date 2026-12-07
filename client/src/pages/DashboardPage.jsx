@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function DashboardPage() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const [query, setQuery] = useState('');
   const [myDocs, setMyDocs] = useState([]);
   const [projects, setProjects] = useState([]);
-  const [selectedProjectUuid, setSelectedProjectUuid] = useState('');
+  const [selectedProjectUuid, setSelectedProjectUuid] = useState(
+    () => searchParams.get('project') || ''
+  );
   const [folder, setFolder] = useState('/');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -117,10 +120,22 @@ export default function DashboardPage() {
         </div>
 
         {user?.role === 'viewer' ? (
-          <div className="alert alert-info" style={{ marginBottom: 0 }}>
-            Your account role is <strong>VIEWER</strong> (read-only). Uploading is disabled on the
-            server; open <strong>Shared With Me</strong> or <strong>Viewer Portal</strong> from the
-            left sidebar to inspect authorized files.
+          <div>
+            <div className="alert alert-info">
+              Your account role is <strong>VIEWER</strong> (read-only). Uploading, editing, and
+              deleting documents are blocked on the server.
+            </div>
+            <div className="row-actions">
+              <Link className="btn btn-primary" to="/shared">
+                Open Shared With Me
+              </Link>
+              <Link className="btn btn-secondary" to="/projects">
+                Open Assigned Projects
+              </Link>
+              <Link className="btn btn-secondary" to="/requests">
+                Request Document Access
+              </Link>
+            </div>
           </div>
         ) : (
           <form

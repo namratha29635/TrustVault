@@ -211,9 +211,15 @@ export default function ProjectsWorkspacePage() {
   const heading =
     user?.role === 'manager'
       ? 'Manager Project Workspace'
-      : user?.role === 'viewer'
-        ? 'Viewer Read-Only Portal'
-        : 'Projects & Collaborative Documents';
+      : user?.role === 'editor'
+        ? 'Editor Collaborative Workspace'
+        : user?.role === 'viewer'
+          ? 'Viewer Assigned Projects (Read-Only)'
+          : 'Projects & Collaborative Documents';
+
+  const inProgressCount = projects.filter((p) => p.myWorkStatus === 'in_progress').length;
+  const submittedCount = projects.filter((p) => p.myWorkStatus === 'submitted').length;
+  const totalProjectDocs = projects.reduce((sum, p) => sum + (p.documentCount || 0), 0);
 
   const docs = detail?.documents || [];
   const folders = ['ALL', ...Array.from(new Set(docs.map((d) => d.folder || '/')))];
@@ -329,7 +335,30 @@ export default function ProjectsWorkspacePage() {
               ? 'No projects created yet. Click "+ Create Project" above to create your first project.'
               : 'You are not assigned to any projects yet. Submit a project request below to notify the Administrator.'}
           </p>
-        ) : null}
+        ) : (
+          <div className="stat-grid" style={{ marginBottom: 4 }}>
+            <div className="stat-card">
+              <div className="muted">Assigned Projects</div>
+              <div className="stat-value">{projects.length}</div>
+            </div>
+            <div className="stat-card">
+              <div className="muted">In Process</div>
+              <div className="stat-value" style={{ color: 'var(--primary)' }}>
+                {inProgressCount}
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="muted">Submitted</div>
+              <div className="stat-value" style={{ color: 'var(--success)' }}>
+                {submittedCount}
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="muted">Project Documents</div>
+              <div className="stat-value">{totalProjectDocs}</div>
+            </div>
+          </div>
+        )}
 
         {user?.role !== 'admin' && (projects.length === 0 || showRequestForm) && (
           <form
@@ -504,6 +533,17 @@ export default function ProjectsWorkspacePage() {
                 <div className="muted">{detail.project.description || 'No description'}</div>
               </div>
               <div className="row-actions">
+                {user?.role !== 'viewer' &&
+                  (user?.role === 'admin' ||
+                    detail.project.myProjectRole === 'manager' ||
+                    detail.project.myProjectRole === 'editor') && (
+                    <Link
+                      className="btn btn-primary btn-sm"
+                      to={`/?project=${detail.project.uuid}`}
+                    >
+                      + Upload to Project
+                    </Link>
+                  )}
                 <select
                   className="select"
                   value={folderFilter}

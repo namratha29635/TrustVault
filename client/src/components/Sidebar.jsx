@@ -31,6 +31,116 @@ function roleSummary(role) {
   }
 }
 
+function getNavSectionsForRole(role) {
+  if (role === 'admin') {
+    return [
+      {
+        label: 'Admin Module',
+        links: [
+          { to: '/admin', label: 'Overview', end: true },
+          { to: '/admin/users', label: 'Users' },
+          { to: '/admin/projects', label: 'Projects' },
+          { to: '/admin/documents', label: 'Documents' },
+          { to: '/admin/permissions', label: 'Access & Permissions' },
+          { to: '/admin/requests', label: 'Access Requests' },
+          { to: '/admin/audit', label: 'Audit Logs' },
+          { to: '/admin/security', label: 'Security Events' },
+          { to: '/admin/settings', label: 'Settings' },
+        ],
+      },
+      {
+        label: 'Personal & Messaging',
+        links: [
+          { to: '/notifications', label: 'Notifications', showUnread: true },
+          { to: '/', label: 'My Personal Vault', end: true },
+        ],
+      },
+    ];
+  }
+
+  if (role === 'manager') {
+    return [
+      {
+        label: 'Manager Workspace',
+        links: [
+          { to: '/projects', label: 'Manager Workspace' },
+          { to: '/requests', label: 'Access Requests' },
+          { to: '/', label: 'Upload & My Docs', end: true },
+          { to: '/shared', label: 'Shared With Me' },
+        ],
+      },
+      {
+        label: 'Alerts & Activity',
+        links: [
+          { to: '/notifications', label: 'Notifications', showUnread: true },
+          { to: '/audit', label: 'My Activity Log' },
+        ],
+      },
+    ];
+  }
+
+  if (role === 'editor') {
+    return [
+      {
+        label: 'Editor Workspace',
+        links: [
+          { to: '/projects', label: 'Editor Projects' },
+          { to: '/', label: 'Upload & My Docs', end: true },
+          { to: '/shared', label: 'Shared With Me' },
+          { to: '/requests', label: 'Request Access' },
+        ],
+      },
+      {
+        label: 'Alerts & Activity',
+        links: [
+          { to: '/notifications', label: 'Notifications', showUnread: true },
+          { to: '/audit', label: 'My Activity Log' },
+        ],
+      },
+    ];
+  }
+
+  if (role === 'viewer') {
+    return [
+      {
+        label: 'Viewer Read-Only Portal',
+        links: [
+          { to: '/shared', label: 'Shared With Me' },
+          { to: '/projects', label: 'Assigned Projects' },
+          { to: '/requests', label: 'Request Access' },
+        ],
+      },
+      {
+        label: 'Alerts & Activity',
+        links: [
+          { to: '/notifications', label: 'Notifications', showUnread: true },
+          { to: '/audit', label: 'My Activity Log' },
+        ],
+      },
+    ];
+  }
+
+  // Standard User (Private Vault Owner)
+  return [
+    {
+      label: 'Private Vault',
+      links: [
+        { to: '/', label: 'My Documents', end: true },
+        { to: '/shared', label: 'Shared With Me' },
+        { to: '/projects', label: 'Projects' },
+        { to: '/requests', label: 'Access Requests' },
+      ],
+    },
+    {
+      label: 'Alerts & Activity',
+      links: [
+        { to: '/notifications', label: 'Notifications', showUnread: true },
+        { to: '/audit', label: 'Audit Trail' },
+      ],
+    },
+  ];
+}
+
 export default function Sidebar() {
   const { user, unreadCount, logout } = useAuth();
   const navigate = useNavigate();
@@ -43,6 +153,8 @@ export default function Sidebar() {
       navigate('/');
     }
   }
+
+  const sections = getNavSectionsForRole(user.role);
 
   return (
     <aside className="sidebar" aria-label="Primary Sidebar Navigation">
@@ -66,110 +178,24 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav">
-        <div className="sidebar-section-label">Workspace</div>
-        <NavLink to="/" end className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}>
-          <span>My Documents</span>
-        </NavLink>
-        <NavLink
-          to="/projects"
-          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-        >
-          <span>
-            {user.role === 'manager'
-              ? 'Manager Workspace'
-              : user.role === 'viewer'
-                ? 'Viewer Portal'
-                : 'Projects'}
-          </span>
-        </NavLink>
-        <NavLink
-          to="/shared"
-          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-        >
-          <span>Shared With Me</span>
-        </NavLink>
-        <NavLink
-          to="/requests"
-          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-        >
-          <span>Access Requests</span>
-        </NavLink>
-        <NavLink
-          to="/notifications"
-          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-        >
-          <span>Notifications</span>
-          {unreadCount > 0 && <span className="badge badge-warn">{unreadCount}</span>}
-        </NavLink>
-
-        <div className="sidebar-section-label">Activity</div>
-        <NavLink
-          to="/audit"
-          className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-        >
-          <span>Audit Trail</span>
-        </NavLink>
-
-        {user.role === 'admin' && (
-          <>
-            <div className="sidebar-section-label">Admin Module</div>
-            <NavLink
-              to="/admin"
-              end
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Overview</span>
-            </NavLink>
-            <NavLink
-              to="/admin/users"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Users</span>
-            </NavLink>
-            <NavLink
-              to="/admin/projects"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Projects</span>
-            </NavLink>
-            <NavLink
-              to="/admin/documents"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Documents</span>
-            </NavLink>
-            <NavLink
-              to="/admin/permissions"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Access & Permissions</span>
-            </NavLink>
-            <NavLink
-              to="/admin/requests"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Access Requests</span>
-            </NavLink>
-            <NavLink
-              to="/admin/audit"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Audit Logs</span>
-            </NavLink>
-            <NavLink
-              to="/admin/security"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Security Events</span>
-            </NavLink>
-            <NavLink
-              to="/admin/settings"
-              className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            >
-              <span>Settings</span>
-            </NavLink>
-          </>
-        )}
+        {sections.map((section) => (
+          <div key={section.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div className="sidebar-section-label">{section.label}</div>
+            {section.links.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={Boolean(item.end)}
+                className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+              >
+                <span>{item.label}</span>
+                {item.showUnread && unreadCount > 0 && (
+                  <span className="badge badge-warn">{unreadCount}</span>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        ))}
       </nav>
 
       <div className="sidebar-footer">
