@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 export default function AdminDocumentsPage() {
-  const { showFlash } = useAuth();
+  const { user, showFlash } = useAuth();
   const [docs, setDocs] = useState([]);
   const [projects, setProjects] = useState([]);
   const [q, setQ] = useState('');
@@ -67,6 +68,14 @@ export default function AdminDocumentsPage() {
             Monitor all documents, owners, projects, versions, sharing, and access activity without
             bypassing private file encryption/authorization.
           </div>
+        </div>
+        <div className="row-actions">
+          <Link className="btn btn-secondary" to="/admin/permissions">
+            Manage Permissions
+          </Link>
+          <Link className="btn btn-primary" to="/">
+            + Upload Document
+          </Link>
         </div>
       </div>
 
@@ -154,6 +163,11 @@ export default function AdminDocumentsPage() {
                   <td>{formatDateTime(d.createdAt)}</td>
                   <td>
                     <div className="row-actions">
+                      {d.owner?.email === user?.email && (
+                        <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
+                          Open / Share
+                        </Link>
+                      )}
                       {d.activeShares.length > 0 && (
                         <button
                           type="button"

@@ -14,6 +14,7 @@ import { Project } from '../src/models/Project.js';
 import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { AdminInvite } from '../src/models/AdminInvite.js';
 import { ProjectRequest } from '../src/models/ProjectRequest.js';
+import { SystemConfig } from '../src/models/SystemConfig.js';
 import { verifyAuditChain } from '../src/services/auditService.js';
 import { setMailTransporterForTest } from '../src/services/notificationService.js';
 
@@ -45,6 +46,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       SecurityEvent.syncIndexes(),
       AdminInvite.syncIndexes(),
       ProjectRequest.syncIndexes(),
+      SystemConfig.syncIndexes(),
     ]);
     app = createApp();
   });
@@ -69,6 +71,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
       SecurityEvent.deleteMany({}),
       AdminInvite.deleteMany({}),
       ProjectRequest.deleteMany({}),
+      SystemConfig.deleteMany({}),
     ]);
   });
 
@@ -1306,5 +1309,66 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.equal(eliProjects.body.projects.length, 1);
     assert.equal(eliProjects.body.projects[0].name, 'Cloud Migration Vault');
     assert.equal(eliProjects.body.projects[0].myProjectRole, 'editor');
+  });
+
+  it('supports Admin user deletion (preserving audit chain) and System Settings enforcement', async () => {
+    const bcrypt = (await import('bcryptjs')).default;
+    const adm = await User.create({
+      name: 'Sys Admin',
+      email: 'sysadmin@example.com',
+      passwordHash: await bcrypt.hash('Password123!', 10),
+      role: 'admin',
+    });
+
+    const adminAgent = request.agent(app);
+    assert.equal(
+      (
+        await adminAgent.post('/api/auth/login').send({
+          email: 'sysadmin@example.com',
+          password: 'Password123!',
+          expectedRole: 'admin',
+        })
+      ).status,
+      200
+    );
+
+    const { agent: tempAgent, user: tempUser } = await registerAndAgent({
+      name: 'Temp Member',
+      email: 'temp@example.com',
+    });
+    const up = await tempAgent
+      .post('/api/documents')
+      .attach('file', Buffer.from('Temp file'), 'temp.txt');
+    assert.equal(up.status, 201);
+
+    // Admin cannot delete own account (400)
+    assert.equal((await adminAgent.delete(`/api/admin/users/${adm._id}`)).status, 400);
+
+    // Admin deletes temp user -> user & GridFS file removed while audit chain stays valid
+    const delRes = await adminAgent.delete(`/api/admin/users/${tempUser.id}`);
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.body.deleted, true);
+    assert.equal((await tempAgent.get('/api/auth/me')).status, 401);
+
+    const verification = await verifyAuditChain();
+    assert.equal(verification.valid, true);
+
+    // Admin disables public self-registration and enforces access request reason
+    const cfgRes = await adminAgent.put('/api/admin/settings').send({
+      allowSelfRegistration: false,
+      requireAccessRequestReason: true,
+      defaultShareExpiryHours: 24,
+      maxUploadSizeMb: 15,
+    });
+    assert.equal(cfgRes.status, 200);
+    assert.equal(cfgRes.body.settings.allowSelfRegistration, false);
+
+    const blockedReg = await request(app).post('/api/auth/register').send({
+      name: 'Blocked Signup',
+      email: 'blocked@example.com',
+      password: 'Password123!',
+      role: 'user',
+    });
+    assert.equal(blockedReg.status, 403);
   });
 });

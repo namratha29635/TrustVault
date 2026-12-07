@@ -6,6 +6,7 @@ import { Document } from '../models/Document.js';
 import { DocumentShare } from '../models/DocumentShare.js';
 import { Project } from '../models/Project.js';
 import { User } from '../models/User.js';
+import { getSystemConfig } from '../models/SystemConfig.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import {
   isValidUuid,
@@ -32,6 +33,13 @@ router.post('/', requireAuth, async (req, res, next) => {
       return res
         .status(400)
         .json({ error: "Requested permission must be 'view', 'download', or 'edit'." });
+    }
+
+    const sysConfig = await getSystemConfig();
+    if (sysConfig.requireAccessRequestReason && reason.length < 3) {
+      return res.status(400).json({
+        error: 'Administrator policy requires a brief reason (min 3 chars) for access requests.',
+      });
     }
 
     const uniformResponse = {

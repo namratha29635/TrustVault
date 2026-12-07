@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { User } from '../models/User.js';
 import { AdminInvite } from '../models/AdminInvite.js';
+import { getSystemConfig } from '../models/SystemConfig.js';
 import { requireAuth, getClientIp } from '../middleware/auth.js';
 import { recordAudit } from '../services/auditService.js';
 import { notifyUser } from '../services/notificationService.js';
@@ -89,6 +90,7 @@ router.post('/register', authLimiter, async (req, res, next) => {
 
     let assignedRole = 'user';
     let pendingInviteId = null;
+    const sysConfig = await getSystemConfig();
 
     if (requestedRole === 'admin') {
       const { adminSignupCode } = getEnv();
@@ -122,6 +124,10 @@ router.post('/register', authLimiter, async (req, res, next) => {
         pendingInviteId = matchedInvite._id;
       }
       assignedRole = 'admin';
+    } else if (!sysConfig.allowSelfRegistration) {
+      return res.status(403).json({
+        error: 'Public self-registration is currently disabled by the administrator.',
+      });
     } else if (SELF_SIGNUP_ROLES.has(requestedRole)) {
       assignedRole = requestedRole;
     }

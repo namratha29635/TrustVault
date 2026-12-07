@@ -11,6 +11,7 @@ import { Project } from '../models/Project.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { AdminInvite } from '../models/AdminInvite.js';
 import { ProjectRequest } from '../models/ProjectRequest.js';
+import { SystemConfig } from '../models/SystemConfig.js';
 
 async function migrate() {
   const env = getEnv();
@@ -28,6 +29,7 @@ async function migrate() {
     SecurityEvent.syncIndexes(),
     AdminInvite.syncIndexes(),
     ProjectRequest.syncIndexes(),
+    SystemConfig.syncIndexes(),
   ]);
   console.log('Indexes synced successfully.');
 

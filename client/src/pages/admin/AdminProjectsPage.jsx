@@ -39,6 +39,12 @@ export default function AdminProjectsPage() {
     deadline: '',
     decisionNote: '',
   });
+  const [editingProj, setEditingProj] = useState(null);
+  const [editProjForm, setEditProjForm] = useState({
+    name: '',
+    description: '',
+    deadline: '',
+  });
 
   async function loadProjects() {
     setError('');
@@ -205,6 +211,37 @@ export default function AdminProjectsPage() {
       await loadProjects();
     } catch (err) {
       setError(err.message || 'Could not decline project request.');
+    }
+  }
+
+  function openEditProjectModal(proj) {
+    setEditingProj(proj);
+    setEditProjForm({
+      name: proj.name || '',
+      description: proj.description || '',
+      deadline: proj.deadline ? new Date(proj.deadline).toISOString().slice(0, 16) : '',
+    });
+  }
+
+  async function handleSaveProjectEdit(e) {
+    e.preventDefault();
+    if (!editingProj) return;
+    setError('');
+    try {
+      await apiRequest(`/api/projects/${editingProj.uuid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editProjForm.name,
+          description: editProjForm.description,
+          deadline: editProjForm.deadline ? new Date(editProjForm.deadline).toISOString() : null,
+        }),
+      });
+      showFlash(`Updated project "${editProjForm.name}".`, 'success');
+      setEditingProj(null);
+      await loadProjects();
+      if (selectedUuid === editingProj.uuid) await loadDetail(editingProj.uuid);
+    } catch (err) {
+      setError(err.message || 'Could not update project.');
     }
   }
 
@@ -377,6 +414,13 @@ export default function AdminProjectsPage() {
                           onClick={() => setSelectedUuid(p.uuid)}
                         >
                           Manage
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openEditProjectModal(p)}
+                        >
+                          Edit
                         </button>
                         <button
                           type="button"
@@ -605,6 +649,70 @@ export default function AdminProjectsPage() {
                 </button>
                 <button type="submit" className="btn btn-primary">
                   Approve &amp; Assign Project
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingProj && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal-card">
+            <div className="card-header">
+              <h2 className="card-title">Edit Project: {editingProj.name}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEditingProj(null)}
+              >
+                Close
+              </button>
+            </div>
+            <form onSubmit={handleSaveProjectEdit}>
+              <div className="form-group">
+                <label className="form-label">Project Name</label>
+                <input
+                  type="text"
+                  className="input"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={editProjForm.name}
+                  onChange={(e) => setEditProjForm({ ...editProjForm, name: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Description</label>
+                <input
+                  type="text"
+                  className="input"
+                  maxLength={500}
+                  value={editProjForm.description}
+                  onChange={(e) =>
+                    setEditProjForm({ ...editProjForm, description: e.target.value })
+                  }
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Project Deadline (Optional)</label>
+                <input
+                  type="datetime-local"
+                  className="input"
+                  value={editProjForm.deadline}
+                  onChange={(e) => setEditProjForm({ ...editProjForm, deadline: e.target.value })}
+                />
+              </div>
+              <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setEditingProj(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save Project
                 </button>
               </div>
             </form>

@@ -130,6 +130,24 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function handleDeleteUser(u) {
+    if (
+      !window.confirm(
+        `Permanently delete user "${u.email}"? Their owned documents and active shares will be removed while audit logs remain preserved.`
+      )
+    ) {
+      return;
+    }
+    setError('');
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      showFlash(`Deleted user ${u.email}.`, 'success');
+      await loadUsers(page);
+    } catch (err) {
+      setError(err.message || 'Could not delete user.');
+    }
+  }
+
   async function handleRoleChange(u, nextRole) {
     setError('');
     try {
@@ -404,6 +422,13 @@ export default function AdminUsersPage() {
                                   Deactivate
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => handleDeleteUser(u)}
+                              >
+                                Delete
+                              </button>
                             </>
                           )}
                         </div>

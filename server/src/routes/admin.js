@@ -8,10 +8,14 @@ import { DocumentShare } from '../models/DocumentShare.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { Project } from '../models/Project.js';
 import { ProjectRequest } from '../models/ProjectRequest.js';
+import { AccessRequest } from '../models/AccessRequest.js';
+import { Notification } from '../models/Notification.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { AdminInvite } from '../models/AdminInvite.js';
+import { SystemConfig, getSystemConfig } from '../models/SystemConfig.js';
 import { requireAuth, requireAdmin, getClientIp } from '../middleware/auth.js';
 import { findDocumentByUuid } from '../services/authzService.js';
+import { deleteFromGridFS } from '../services/storageService.js';
 import { verifyAuditChain, recordAudit } from '../services/auditService.js';
 import { notifyUser, sendDirectEmail } from '../services/notificationService.js';
 
@@ -579,6 +583,79 @@ router.patch('/users/:userId', async (req, res, next) => {
   }
 });
 
+// Admin permanently deletes a user account (self-deletion blocked; preserves append-only AuditLogs)
+router.delete('/users/:userId', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (req.user._id.equals(userId)) {
+      return res.status(400).json({ error: 'You cannot delete your own active admin account.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    // Delete GridFS blobs for documents solely owned by the deleted user
+    const ownedDocs = await Document.find({ ownerId: targetUser._id });
+    for (const doc of ownedDocs) {
+      const fileIds = new Set([String(doc.gridFsFileId)]);
+      for (const v of doc.versions || []) {
+        fileIds.add(String(v.gridFsFileId));
+      }
+      for (const idStr of fileIds) {
+        try {
+          const idObj =
+            doc.versions?.find((v) => String(v.gridFsFileId) === idStr)?.gridFsFileId ||
+            doc.gridFsFileId;
+          await deleteFromGridFS(idObj);
+        } catch {
+          // Ignore missing GridFS chunks
+        }
+      }
+      await DocumentShare.deleteMany({ documentId: doc._id });
+      await Document.deleteOne({ _id: doc._id });
+    }
+
+    await Promise.all([
+      Project.updateMany(
+        { 'members.userId': targetUser._id },
+        { $pull: { members: { userId: targetUser._id } } }
+      ),
+      Document.updateMany(
+        { 'permissionOverrides.userId': targetUser._id },
+        { $pull: { permissionOverrides: { userId: targetUser._id } } }
+      ),
+      DocumentShare.deleteMany({
+        $or: [{ sharedWithUserId: targetUser._id }, { ownerId: targetUser._id }],
+      }),
+      AccessRequest.deleteMany({
+        $or: [{ requesterId: targetUser._id }, { ownerId: targetUser._id }],
+      }),
+      ProjectRequest.deleteMany({ requesterId: targetUser._id }),
+      Notification.deleteMany({ userId: targetUser._id }),
+      AdminInvite.deleteMany({ email: targetUser.email }),
+    ]);
+
+    await User.deleteOne({ _id: targetUser._id });
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'USER_DELETED',
+      details: `Admin deleted user account ${targetUser.email} (role: ${targetUser.role})`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({ deleted: true, email: targetUser.email });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.patch('/users/:userId/role', async (req, res, next) => {
   try {
     const { userId } = req.params;
@@ -684,6 +761,79 @@ router.patch('/users/:userId/status', async (req, res, next) => {
         status: targetUser.status,
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin permanently deletes a user account (self-deletion blocked; preserves append-only AuditLogs)
+router.delete('/users/:userId', async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (req.user._id.equals(userId)) {
+      return res.status(400).json({ error: 'You cannot delete your own active admin account.' });
+    }
+
+    const targetUser = await User.findById(userId);
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    // Delete GridFS blobs for documents solely owned by the deleted user
+    const ownedDocs = await Document.find({ ownerId: targetUser._id });
+    for (const doc of ownedDocs) {
+      const fileIds = new Set([String(doc.gridFsFileId)]);
+      for (const v of doc.versions || []) {
+        fileIds.add(String(v.gridFsFileId));
+      }
+      for (const idStr of fileIds) {
+        try {
+          const idObj =
+            doc.versions?.find((v) => String(v.gridFsFileId) === idStr)?.gridFsFileId ||
+            doc.gridFsFileId;
+          await deleteFromGridFS(idObj);
+        } catch {
+          // Ignore missing GridFS chunks
+        }
+      }
+      await DocumentShare.deleteMany({ documentId: doc._id });
+      await Document.deleteOne({ _id: doc._id });
+    }
+
+    await Promise.all([
+      Project.updateMany(
+        { 'members.userId': targetUser._id },
+        { $pull: { members: { userId: targetUser._id } } }
+      ),
+      Document.updateMany(
+        { 'permissionOverrides.userId': targetUser._id },
+        { $pull: { permissionOverrides: { userId: targetUser._id } } }
+      ),
+      DocumentShare.deleteMany({
+        $or: [{ sharedWithUserId: targetUser._id }, { ownerId: targetUser._id }],
+      }),
+      AccessRequest.deleteMany({
+        $or: [{ requesterId: targetUser._id }, { ownerId: targetUser._id }],
+      }),
+      ProjectRequest.deleteMany({ requesterId: targetUser._id }),
+      Notification.deleteMany({ userId: targetUser._id }),
+      AdminInvite.deleteMany({ email: targetUser.email }),
+    ]);
+
+    await User.deleteOne({ _id: targetUser._id });
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'USER_DELETED',
+      details: `Admin deleted user account ${targetUser.email} (role: ${targetUser.role})`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({ deleted: true, email: targetUser.email });
   } catch (err) {
     return next(err);
   }
@@ -1232,6 +1382,98 @@ router.post('/project-requests/:requestId/decide', async (req, res, next) => {
       status: 'approved',
       projectUuid: project.uuid,
       projectName: project.name,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Admin System Settings & Governance Configuration
+router.get('/settings', async (_req, res, next) => {
+  try {
+    const config = await getSystemConfig();
+    return res.status(200).json({
+      settings: {
+        allowSelfRegistration: Boolean(config.allowSelfRegistration),
+        requireAccessRequestReason: Boolean(config.requireAccessRequestReason),
+        defaultShareExpiryHours: config.defaultShareExpiryHours ?? null,
+        maxUploadSizeMb: config.maxUploadSizeMb ?? 10,
+        updatedByEmail: config.updatedByEmail || null,
+        updatedAt: config.updatedAt || null,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.put('/settings', async (req, res, next) => {
+  try {
+    const allowSelfRegistration =
+      req.body?.allowSelfRegistration !== undefined
+        ? Boolean(req.body.allowSelfRegistration)
+        : true;
+    const requireAccessRequestReason =
+      req.body?.requireAccessRequestReason !== undefined
+        ? Boolean(req.body.requireAccessRequestReason)
+        : false;
+
+    let defaultShareExpiryHours = null;
+    if (
+      req.body?.defaultShareExpiryHours !== undefined &&
+      req.body?.defaultShareExpiryHours !== null &&
+      req.body?.defaultShareExpiryHours !== ''
+    ) {
+      const hrs = Number(req.body.defaultShareExpiryHours);
+      if (!Number.isFinite(hrs) || hrs < 1 || hrs > 8760) {
+        return res
+          .status(400)
+          .json({ error: 'Default share expiry hours must be between 1 and 8760 (or blank).' });
+      }
+      defaultShareExpiryHours = Math.round(hrs);
+    }
+
+    let maxUploadSizeMb = 10;
+    if (req.body?.maxUploadSizeMb !== undefined) {
+      const mb = Number(req.body.maxUploadSizeMb);
+      if (!Number.isFinite(mb) || mb < 1 || mb > 100) {
+        return res.status(400).json({ error: 'Max upload size must be between 1 and 100 MB.' });
+      }
+      maxUploadSizeMb = Math.round(mb);
+    }
+
+    const updated = await SystemConfig.findOneAndUpdate(
+      { key: 'global' },
+      {
+        $set: {
+          allowSelfRegistration,
+          requireAccessRequestReason,
+          defaultShareExpiryHours,
+          maxUploadSizeMb,
+          updatedByEmail: req.user.email,
+        },
+      },
+      { upsert: true, new: true }
+    ).lean();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'SETTINGS_UPDATED',
+      details: `allowSelfRegistration=${allowSelfRegistration}, requireAccessRequestReason=${requireAccessRequestReason}, defaultShareExpiryHours=${defaultShareExpiryHours ?? 'none'}, maxUploadSizeMb=${maxUploadSizeMb}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      message: 'System settings saved.',
+      settings: {
+        allowSelfRegistration: Boolean(updated.allowSelfRegistration),
+        requireAccessRequestReason: Boolean(updated.requireAccessRequestReason),
+        defaultShareExpiryHours: updated.defaultShareExpiryHours ?? null,
+        maxUploadSizeMb: updated.maxUploadSizeMb ?? 10,
+        updatedByEmail: updated.updatedByEmail,
+        updatedAt: updated.updatedAt,
+      },
     });
   } catch (err) {
     return next(err);
