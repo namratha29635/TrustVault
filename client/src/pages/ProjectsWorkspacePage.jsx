@@ -717,6 +717,12 @@ export default function ProjectsWorkspacePage() {
                             <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
                               Open
                             </Link>
+                            <Link
+                              className="btn btn-secondary btn-sm"
+                              to={`/documents/${d.uuid}#version-history`}
+                            >
+                              View History
+                            </Link>
                             {detail.project.canManage && (
                               <button
                                 type="button"

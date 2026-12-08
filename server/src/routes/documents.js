@@ -19,6 +19,8 @@ import {
 } from '../services/storageService.js';
 import { recordAudit } from '../services/auditService.js';
 import { recordAccessViolationSecurityEvent } from '../services/securityEventService.js';
+import { notifyUser } from '../services/notificationService.js';
+import { User } from '../models/User.js';
 import { getEnv } from '../config/env.js';
 
 const router = express.Router();
@@ -668,6 +670,116 @@ router.patch('/:uuid', requireAuth, async (req, res, next) => {
   }
 });
 
+// Edit text content of an authorized document inline (creates a new version cleanly; Viewers blocked 403)
+router.put('/:uuid/content', requireAuth, async (req, res, next) => {
+  try {
+    const doc = await findDocumentByUuid(req.params.uuid);
+    if (!doc) {
+      return res.status(404).json({ error: 'Document not found.' });
+    }
+
+    const access = await resolveDocumentAccess(req.user, doc);
+    if (!access.canEdit) {
+      await recordAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ACCESS_DENIED',
+        document: doc,
+        details: `Inline content edit blocked for role '${req.user.role}'`,
+        ipAddress: getClientIp(req),
+      });
+      await recordAccessViolationSecurityEvent({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        documentUuid: doc.uuid,
+        ipAddress: getClientIp(req),
+        baseType: 'PERMISSION_VIOLATION',
+        details: `Unauthorized content edit attempt on "${doc.originalName}"`,
+      });
+      return res
+        .status(403)
+        .json({ error: 'Edit permission is required to modify document content.' });
+    }
+
+    const content = req.body?.content;
+    if (typeof content !== 'string') {
+      return res.status(400).json({ error: 'Text content string is required.' });
+    }
+    const buffer = Buffer.from(content, 'utf8');
+    const { maxFileSizeBytes } = getEnv();
+    if (buffer.length > maxFileSizeBytes) {
+      return res.status(413).json({ error: 'Edited document exceeds maximum upload size.' });
+    }
+
+    const note =
+      typeof req.body?.note === 'string' && req.body.note.trim()
+        ? req.body.note.trim().slice(0, 240)
+        : 'Edited document content inline';
+
+    const nextVersion = (doc.currentVersion || 1) + 1;
+    if (!doc.versions || doc.versions.length === 0) {
+      doc.versions = [
+        {
+          versionNumber: 1,
+          gridFsFileId: doc.gridFsFileId,
+          originalName: doc.originalName,
+          mimeType: doc.mimeType,
+          sizeBytes: doc.sizeBytes,
+          uploadedBy: doc.ownerId,
+          uploadedByEmail: req.user.email,
+          note: 'Initial upload',
+          createdAt: doc.createdAt,
+        },
+      ];
+    }
+
+    const gridFsFileId = await uploadBufferToGridFS({
+      buffer,
+      filename: `${doc.uuid}-v${nextVersion}-${doc.originalName}`,
+      mimeType: doc.mimeType || 'text/plain',
+      metadata: {
+        docUuid: doc.uuid,
+        version: nextVersion,
+        editedBy: req.user._id.toString(),
+      },
+    });
+
+    doc.currentVersion = nextVersion;
+    doc.gridFsFileId = gridFsFileId;
+    doc.sizeBytes = buffer.length;
+    doc.versions.push({
+      versionNumber: nextVersion,
+      gridFsFileId,
+      originalName: doc.originalName,
+      mimeType: doc.mimeType || 'text/plain',
+      sizeBytes: buffer.length,
+      uploadedBy: req.user._id,
+      uploadedByEmail: req.user.email,
+      note,
+      createdAt: new Date(),
+    });
+
+    await doc.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'UPDATE_DOCUMENT',
+      document: doc,
+      details: `Edited content inline as v${nextVersion}: ${note}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return res.status(200).json({
+      currentVersion: doc.currentVersion,
+      sizeBytes: doc.sizeBytes,
+      originalName: doc.originalName,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Upload a new document version (requires edit permission; Viewers strictly blocked)
 router.post('/:uuid/versions', requireAuth, async (req, res, next) => {
   try {
@@ -813,6 +925,23 @@ router.post('/:uuid/comments', requireAuth, async (req, res, next) => {
       details: text.slice(0, 120),
       ipAddress: getClientIp(req),
     });
+
+    if (!doc.ownerId.equals(req.user._id)) {
+      const owner = await User.findById(doc.ownerId).select('email status').lean();
+      if (owner && (owner.status || 'active') === 'active') {
+        await notifyUser({
+          userId: doc.ownerId,
+          email: owner.email,
+          type: 'DOCUMENT_COMMENT',
+          title: `New feedback on "${doc.originalName}"`.slice(0, 140),
+          message: `${req.user.name} (${req.user.email}) commented: "${text}"`.slice(0, 500),
+          documentUuid: doc.uuid,
+          senderId: req.user._id,
+          senderEmail: req.user.email,
+          senderName: req.user.name,
+        });
+      }
+    }
 
     return res.status(201).json({ comments: doc.comments.slice().reverse() });
   } catch (err) {

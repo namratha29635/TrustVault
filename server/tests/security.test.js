@@ -1495,4 +1495,102 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.equal((await viewer.get(`/api/documents/${docUuid}`)).status, 403);
     assert.equal((await viewer.get(`/api/documents/${docUuid}/view`)).status, 403);
   });
+
+  it('supports Editor inline content editing + feedback notifications and Viewer version history + gated downloads + personal activity log', async () => {
+    const { agent: owner } = await registerAndAgent({
+      name: 'Doc Owner',
+      email: 'docowner.v2@example.com',
+    });
+
+    const editor = request.agent(app);
+    await editor.post('/api/auth/register').send({
+      name: 'Ada Editor',
+      email: 'ada.editor@example.com',
+      password: 'Password123!',
+      role: 'editor',
+    });
+    await editor.post('/api/auth/login').send({
+      email: 'ada.editor@example.com',
+      password: 'Password123!',
+    });
+
+    const viewer = request.agent(app);
+    await viewer.post('/api/auth/register').send({
+      name: 'Vikram Viewer',
+      email: 'vikram.viewer@example.com',
+      password: 'Password123!',
+      role: 'viewer',
+    });
+    await viewer.post('/api/auth/login').send({
+      email: 'vikram.viewer@example.com',
+      password: 'Password123!',
+    });
+
+    const up = await owner
+      .post('/api/documents')
+      .attach('file', Buffer.from('Original draft v1'), 'policy.txt');
+    assert.equal(up.status, 201);
+    const docUuid = up.body.document.uuid;
+
+    // Share edit to Editor and view-only to Viewer
+    assert.equal(
+      (
+        await owner.post(`/api/shares/documents/${docUuid}`).send({
+          email: 'ada.editor@example.com',
+          permission: 'edit',
+        })
+      ).status,
+      201
+    );
+    assert.equal(
+      (
+        await owner.post(`/api/shares/documents/${docUuid}`).send({
+          email: 'vikram.viewer@example.com',
+          permission: 'view',
+        })
+      ).status,
+      201
+    );
+
+    // Editor edits content inline -> creates v2, then leaves feedback notifying Owner
+    const editContentRes = await editor
+      .put(`/api/documents/${docUuid}/content`)
+      .send({ content: 'Updated policy text v2', note: 'Clarified clause 2' });
+    assert.equal(editContentRes.status, 200);
+    assert.equal(editContentRes.body.currentVersion, 2);
+
+    const fbRes = await editor
+      .post(`/api/documents/${docUuid}/comments`)
+      .send({ text: 'Ready for review' });
+    assert.equal(fbRes.status, 201);
+
+    const ownerNotifs = await owner.get('/api/notifications');
+    assert.ok(ownerNotifs.body.notifications.some((n) => n.type === 'DOCUMENT_COMMENT'));
+
+    // Viewer views document + version history (v1 & v2), blocked from inline edit & download (403)
+    const viewerMeta = await viewer.get(`/api/documents/${docUuid}`);
+    assert.equal(viewerMeta.status, 200);
+    assert.equal(viewerMeta.body.document.versions.length, 2);
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/view`)).text, 'Updated policy text v2');
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/view?version=1`)).text, 'Original draft v1');
+    assert.equal(
+      (await viewer.put(`/api/documents/${docUuid}/content`).send({ content: 'Hack' })).status,
+      403
+    );
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/download`)).status, 403);
+
+    // Owner upgrades Viewer share to download -> Viewer downloads v2 (200) and checks personal activity log
+    await owner.post(`/api/shares/documents/${docUuid}`).send({
+      email: 'vikram.viewer@example.com',
+      permission: 'download',
+    });
+    assert.equal((await viewer.get(`/api/documents/${docUuid}/download`)).status, 200);
+
+    const viewerActivity = await viewer.get('/api/audit/my');
+    assert.equal(viewerActivity.status, 200);
+    const actions = viewerActivity.body.logs.map((l) => l.action);
+    assert.ok(actions.includes('VIEW'));
+    assert.ok(actions.includes('DOWNLOAD'));
+    assert.ok(actions.includes('ACCESS_DENIED'));
+  });
 });

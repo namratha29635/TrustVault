@@ -97,6 +97,11 @@ export default function SharedWithMePage() {
               onChange={(e) => setQuery(e.target.value)}
               style={{ width: 'auto', minWidth: 220 }}
             />
+            {user?.role === 'viewer' && (
+              <Link className="btn btn-secondary" to="/audit">
+                My Activity History
+              </Link>
+            )}
             <Link className="btn btn-secondary" to="/requests">
               Request Access
             </Link>
@@ -207,7 +212,13 @@ export default function SharedWithMePage() {
                       <td>
                         <div className="row-actions">
                           <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
-                            {doc.canEdit ? 'Open / Edit' : 'Open'}
+                            {doc.canEdit ? 'Edit / Replace' : 'Open'}
+                          </Link>
+                          <Link
+                            className="btn btn-secondary btn-sm"
+                            to={`/documents/${doc.uuid}#version-history`}
+                          >
+                            View History
                           </Link>
                           {canDownload && (
                             <a
@@ -304,7 +315,13 @@ export default function SharedWithMePage() {
                         <td>
                           <div className="row-actions">
                             <Link className="btn btn-primary btn-sm" to={`/documents/${d.uuid}`}>
-                              {d.canEdit ? 'Open / Edit' : 'Preview'}
+                              {d.canEdit ? 'Edit / Replace' : 'Preview'}
+                            </Link>
+                            <Link
+                              className="btn btn-secondary btn-sm"
+                              to={`/documents/${d.uuid}#version-history`}
+                            >
+                              View History
                             </Link>
                             {d.canDownload && (
                               <a

@@ -17,6 +17,8 @@ function typeLabel(type) {
       return 'Project Status';
     case 'PERSONAL_MESSAGE':
       return 'Personal Message';
+    case 'DOCUMENT_COMMENT':
+      return 'Document Feedback';
     case 'DOCUMENT_SHARED':
       return 'Document Shared';
     case 'ACCESS_REVOKED':

@@ -9,6 +9,8 @@ const ACTION_FILTERS = [
   'REGISTER',
   'UPLOAD',
   'UPDATE_DOCUMENT',
+  'DOCUMENT_VERSION_UPLOAD',
+  'DOCUMENT_COMMENT',
   'SHARE',
   'VIEW',
   'DOWNLOAD',
@@ -17,6 +19,8 @@ const ACTION_FILTERS = [
   'ACCESS_REQUEST',
   'ACCESS_APPROVED',
   'ACCESS_DENIED_REQUEST',
+  'PROJECT_STATUS_UPDATED',
+  'PERSONAL_MESSAGE',
   'ROLE_CHANGE',
   'ACCESS_DENIED',
 ];
@@ -56,9 +60,11 @@ export default function AuditPage() {
     <div className="card">
       <div className="card-header">
         <div>
-          <h1 className="card-title">Security Audit Trail</h1>
+          <h1 className="card-title">
+            {user?.role === 'viewer' ? 'My Personal Activity History' : 'Security Audit Trail'}
+          </h1>
           <div className="muted">
-            Append-only log covering login, upload, share, view, download, revoke, delete, and
+            Append-only log covering login, views, downloads, requests, comments, updates, and
             denied attempts.
           </div>
         </div>

@@ -20,6 +20,7 @@ const notificationSchema = new mongoose.Schema(
         'PROJECT_ASSIGNED',
         'PROJECT_STATUS_UPDATED',
         'PERSONAL_MESSAGE',
+        'DOCUMENT_COMMENT',
       ],
       required: true,
     },

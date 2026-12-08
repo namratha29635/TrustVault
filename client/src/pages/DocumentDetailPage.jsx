@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import DocumentViewer from '../components/DocumentViewer.jsx';
@@ -9,6 +9,7 @@ export default function DocumentDetailPage() {
   const { user } = useAuth();
   const { uuid } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [docData, setDocData] = useState(null);
   const [shares, setShares] = useState([]);
@@ -30,6 +31,12 @@ export default function DocumentDetailPage() {
   const [versionNote, setVersionNote] = useState('');
   const [uploadingVersion, setUploadingVersion] = useState(false);
   const versionFileRef = useRef(null);
+
+  const [editingText, setEditingText] = useState(false);
+  const [textContent, setTextContent] = useState('');
+  const [textEditNote, setTextEditNote] = useState('');
+  const [loadingText, setLoadingText] = useState(false);
+  const [savingText, setSavingText] = useState(false);
 
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
@@ -60,6 +67,68 @@ export default function DocumentDetailPage() {
   useEffect(() => {
     loadAll();
   }, [uuid]);
+
+  useEffect(() => {
+    if (!loading && location.hash === '#version-history') {
+      const el = document.getElementById('version-history');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading, location.hash]);
+
+  function isTextEditable(doc) {
+    if (!doc) return false;
+    const mime = doc.mimeType || '';
+    return (
+      mime.startsWith('text/') ||
+      mime === 'application/json' ||
+      mime === 'application/xml' ||
+      /\.(txt|md|json|csv|log|yml|yaml|xml)$/i.test(doc.originalName || '')
+    );
+  }
+
+  async function handleStartTextEdit() {
+    setError('');
+    setNotice('');
+    setLoadingText(true);
+    try {
+      const res = await fetch(`/api/documents/${uuid}/view?version=${docData?.document?.currentVersion || 1}`, {
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Could not load document content for editing.');
+      }
+      const txt = await res.text();
+      setTextContent(txt);
+      setTextEditNote('');
+      setEditingText(true);
+    } catch (err) {
+      setError(err.message || 'Could not load document text.');
+    } finally {
+      setLoadingText(false);
+    }
+  }
+
+  async function handleSaveTextEdit(e) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setSavingText(true);
+    try {
+      const res = await apiRequest(`/api/documents/${uuid}/content`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: textContent, note: textEditNote }),
+      });
+      setNotice(`Saved edited content as v${res.currentVersion} (${res.originalName}).`);
+      setEditingText(false);
+      setTextEditNote('');
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Could not save document edits.');
+    } finally {
+      setSavingText(false);
+    }
+  }
 
   async function handleSaveMetadata(e) {
     e.preventDefault();
@@ -300,17 +369,89 @@ export default function DocumentDetailPage() {
 
       {access.canView && (
         <DocumentViewer
-          viewUrl={`/api/documents/${doc.uuid}/view`}
-          downloadUrl={`/api/documents/${doc.uuid}/download`}
+          key={`${doc.uuid}-v${doc.currentVersion || 1}`}
+          viewUrl={`/api/documents/${doc.uuid}/view?version=${doc.currentVersion || 1}`}
+          downloadUrl={`/api/documents/${doc.uuid}/download?version=${doc.currentVersion || 1}`}
           mimeType={doc.mimeType}
           originalName={doc.originalName}
           canDownload={access.canDownload}
         />
       )}
 
-      <div className="card">
+      {access.canEdit && isTextEditable(doc) && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title">Edit Authorized Document Content</h2>
+              <div className="muted">
+                Edit text directly inside TrustVault and save as a new revision (preserves previous versions).
+              </div>
+            </div>
+            {!editingText ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleStartTextEdit}
+                disabled={loadingText}
+              >
+                {loadingText ? 'Loading Text…' : 'Open Inline Text Editor'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setEditingText(false)}
+              >
+                Close Editor
+              </button>
+            )}
+          </div>
+
+          {editingText && (
+            <form onSubmit={handleSaveTextEdit}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="inline-doc-editor">
+                  Document Content ({doc.originalName})
+                </label>
+                <textarea
+                  id="inline-doc-editor"
+                  className="input mono"
+                  rows={10}
+                  value={textContent}
+                  onChange={(e) => setTextContent(e.target.value)}
+                  style={{ resize: 'vertical' }}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Edit note (e.g. Updated section 2)"
+                  value={textEditNote}
+                  onChange={(e) => setTextEditNote(e.target.value)}
+                  style={{ flex: '2 1 240px' }}
+                />
+                <button type="submit" className="btn btn-primary" disabled={savingText}>
+                  {savingText ? 'Saving New Version…' : 'Save Edited Content (New Version)'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      <div id="version-history" className="card">
         <div className="card-header">
-          <h2 className="card-title">Version History ({doc.versions?.length || 1})</h2>
+          <div>
+            <h2 className="card-title">
+              Update / Replace &amp; Document History ({doc.versions?.length || 1} revisions)
+            </h2>
+            {!access.canEdit && (
+              <div className="muted">
+                Read-only document history. Download per revision is enabled only if download permission is granted.
+              </div>
+            )}
+          </div>
         </div>
 
         {access.canEdit && (
@@ -322,13 +463,13 @@ export default function DocumentDetailPage() {
             <input
               type="text"
               className="input"
-              placeholder="Version note (optional)"
+              placeholder="Update/replacement note (optional)"
               value={versionNote}
               onChange={(e) => setVersionNote(e.target.value)}
               style={{ flex: '2 1 200px' }}
             />
             <button type="submit" className="btn btn-primary btn-sm" disabled={uploadingVersion}>
-              {uploadingVersion ? 'Uploading…' : 'Upload New Version'}
+              {uploadingVersion ? 'Replacing…' : 'Update & Replace File (New Version)'}
             </button>
           </form>
         )}
@@ -386,7 +527,7 @@ export default function DocumentDetailPage() {
 
       <div className="card">
         <h2 className="card-title" style={{ marginBottom: 12 }}>
-          Collaboration Comments ({doc.comments?.length || 0})
+          Comments &amp; Feedback ({doc.comments?.length || 0})
         </h2>
 
         {access.canComment && (
@@ -397,14 +538,14 @@ export default function DocumentDetailPage() {
             <input
               type="text"
               className="input"
-              placeholder="Add a review note or collaboration comment…"
+              placeholder="Add review comment or feedback (notifies document owner)…"
               required
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               style={{ flex: '1 1 260px' }}
             />
             <button type="submit" className="btn btn-primary btn-sm" disabled={postingComment}>
-              {postingComment ? 'Posting…' : 'Post Comment'}
+              {postingComment ? 'Posting…' : 'Post Feedback'}
             </button>
           </form>
         )}
