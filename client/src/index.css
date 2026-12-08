@@ -343,6 +343,16 @@ a:hover {
   margin-bottom: 8px;
 }
 
+.sidebar-drawer {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.sidebar-mobile-toggle {
+  display: none;
+}
+
 .sidebar-nav {
   display: flex;
   flex-direction: column;
@@ -403,15 +413,46 @@ a:hover {
   }
   .sidebar {
     width: 100%;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
     border-right: none;
-    border-bottom: 1px solid #1e293b;
+    border-bottom: 1px solid var(--sidebar-border);
+  }
+  .sidebar-brand {
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border-bottom: none;
+  }
+  .sidebar-zt-badge {
+    display: none;
+  }
+  .sidebar-mobile-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #f8fafc;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sidebar-drawer {
+    display: none;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #1e293b;
+  }
+  .sidebar-drawer.open {
+    display: flex;
   }
   .sidebar-nav {
     flex-direction: row;
     flex-wrap: wrap;
   }
   .main-workspace {
-    padding: 18px 14px 40px;
+    padding: 18px 14px calc(40px + env(safe-area-inset-bottom, 0px));
   }
 }
 

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { ThemeToggleButton } from '../context/ThemeContext.jsx';
@@ -150,8 +151,10 @@ function getNavSectionsForRole(role) {
 export default function Sidebar() {
   const { user, unreadCount, logout } = useAuth();
   const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   async function handleLogout() {
+    setMobileOpen(false);
     try {
       await logout();
       navigate('/');
@@ -168,50 +171,65 @@ export default function Sidebar() {
         <span className="sidebar-logo">TrustVault</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <ThemeToggleButton compact variant="sidebar" />
-          <span className="badge badge-info">Zero-Trust</span>
+          <span className="badge badge-info sidebar-zt-badge">Zero-Trust</span>
+          <button
+            type="button"
+            className="sidebar-mobile-toggle"
+            aria-expanded={mobileOpen}
+            aria-controls="sidebar-mobile-drawer"
+            onClick={() => setMobileOpen((prev) => !prev)}
+          >
+            {mobileOpen ? 'Close' : 'Menu'}
+            {!mobileOpen && unreadCount > 0 && (
+              <span className="badge badge-warn">{unreadCount}</span>
+            )}
+          </button>
         </div>
       </div>
 
-      <div className="sidebar-profile">
-        <div className="sidebar-profile-name">{user.name}</div>
-        <div className="sidebar-profile-email">{user.email}</div>
-        <span className={`badge ${roleBadgeStyle(user.role)}`}>
-          Role: {user.role.toUpperCase()}
-        </span>
-        <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: 6 }}>
-          {roleSummary(user.role)}
-        </div>
-      </div>
-
-      <nav className="sidebar-nav">
-        {sections.map((section) => (
-          <div key={section.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div className="sidebar-section-label">{section.label}</div>
-            {section.links.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={Boolean(item.end)}
-                className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-              >
-                <span>{item.label}</span>
-                {item.showUnread && unreadCount > 0 && (
-                  <span className="badge badge-warn">{unreadCount}</span>
-                )}
-              </NavLink>
-            ))}
+      <div id="sidebar-mobile-drawer" className={`sidebar-drawer ${mobileOpen ? 'open' : ''}`}>
+        <div className="sidebar-profile">
+          <div className="sidebar-profile-name">{user.name}</div>
+          <div className="sidebar-profile-email">{user.email}</div>
+          <span className={`badge ${roleBadgeStyle(user.role)}`}>
+            Role: {user.role.toUpperCase()}
+          </span>
+          <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginTop: 6 }}>
+            {roleSummary(user.role)}
           </div>
-        ))}
-      </nav>
-
-      <div className="sidebar-footer">
-        <ThemeToggleButton variant="sidebar" />
-        <div style={{ fontSize: '0.76rem', color: 'var(--sidebar-muted)' }}>
-          Server-verified sessions · SHA-256 append-only audit log
         </div>
-        <button type="button" className="btn btn-secondary" onClick={handleLogout}>
-          Sign out
-        </button>
+
+        <nav className="sidebar-nav">
+          {sections.map((section) => (
+            <div key={section.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div className="sidebar-section-label">{section.label}</div>
+              {section.links.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={Boolean(item.end)}
+                  onClick={() => setMobileOpen(false)}
+                  className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+                >
+                  <span>{item.label}</span>
+                  {item.showUnread && unreadCount > 0 && (
+                    <span className="badge badge-warn">{unreadCount}</span>
+                  )}
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <ThemeToggleButton variant="sidebar" />
+          <div style={{ fontSize: '0.76rem', color: 'var(--sidebar-muted)' }}>
+            Server-verified sessions · SHA-256 append-only audit log
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={handleLogout}>
+            Sign out
+          </button>
+        </div>
       </div>
     </aside>
   );
