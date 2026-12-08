@@ -88,7 +88,7 @@ function getNavSectionsForRole(role) {
         links: [
           { to: '/projects', label: 'Editor Projects' },
           { to: '/', label: 'Upload & My Docs', end: true },
-          { to: '/shared', label: 'Shared With Me' },
+          { to: '/shared', label: 'Edit Received Docs' },
           { to: '/requests', label: 'Request Access' },
         ],
       },
@@ -106,9 +106,10 @@ function getNavSectionsForRole(role) {
   if (role === 'viewer') {
     return [
       {
-        label: 'Viewer Read-Only Portal',
+        label: 'Viewer Portal',
         links: [
-          { to: '/shared', label: 'Shared With Me' },
+          { to: '/shared', label: 'View Documents' },
+          { to: '/history', label: 'View Document History' },
           { to: '/projects', label: 'Assigned Projects' },
           { to: '/requests', label: 'Request Access' },
         ],
@@ -117,7 +118,7 @@ function getNavSectionsForRole(role) {
         label: 'Alerts & Activity',
         links: [
           { to: '/notifications', label: 'Notifications', showUnread: true },
-          { to: '/audit', label: 'My Activity Log' },
+          { to: '/audit', label: 'My Activity History' },
           { to: '/profile', label: 'Profile & Security' },
         ],
       },

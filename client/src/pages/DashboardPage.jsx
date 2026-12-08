@@ -273,60 +273,71 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {user?.role !== 'viewer' && sharedToEditDocs.length > 0 && (
+      {user?.role !== 'viewer' && (user?.role === 'editor' || sharedToEditDocs.length > 0) && (
         <div className="card">
           <div className="card-header">
             <div>
               <h2 className="card-title">
-                Shared With Me to Edit ({sharedToEditDocs.length})
+                Edit Received Docs ({sharedToEditDocs.length})
               </h2>
               <div className="muted">
-                Documents shared by colleagues with Edit permission so you can rename, organize
-                folders, or upload new versions.
+                Documents received from other users with Edit permission so you can edit text,
+                rename, replace files, or add feedback.
               </div>
             </div>
+            <Link className="btn btn-secondary btn-sm" to="/shared">
+              Open All Shared Docs
+            </Link>
           </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Document</th>
-                  <th>Shared By</th>
-                  <th>Project / Folder</th>
-                  <th>Permission</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sharedToEditDocs.map((doc) => (
-                  <tr key={doc.uuid}>
-                    <td>
-                      <strong>{doc.originalName}</strong>{' '}
-                      <span className="badge badge-neutral">v{doc.currentVersion || 1}</span>
-                      <div className="mono muted">{doc.uuid}</div>
-                    </td>
-                    <td>{doc.owner?.email}</td>
-                    <td>
-                      {doc.project ? (
-                        <span className="badge badge-info">{doc.project.name}</span>
-                      ) : (
-                        <span className="muted">Direct Share</span>
-                      )}
-                      <div className="mono muted">{doc.folder || '/'}</div>
-                    </td>
-                    <td>
-                      <span className="badge badge-info">Can Edit</span>
-                    </td>
-                    <td>
-                      <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
-                        Edit / Upload Version
-                      </Link>
-                    </td>
+          {sharedToEditDocs.length === 0 ? (
+            <p className="muted">
+              No received documents have Edit permission yet. Ask a colleague or Admin to share a
+              document with &ldquo;View, Download &amp; Edit&rdquo; access (or open your Editor
+              Projects).
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Shared By</th>
+                    <th>Project / Folder</th>
+                    <th>Permission</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {sharedToEditDocs.map((doc) => (
+                    <tr key={doc.uuid}>
+                      <td>
+                        <strong>{doc.originalName}</strong>{' '}
+                        <span className="badge badge-neutral">v{doc.currentVersion || 1}</span>
+                        <div className="mono muted">{doc.uuid}</div>
+                      </td>
+                      <td>{doc.owner?.email}</td>
+                      <td>
+                        {doc.project ? (
+                          <span className="badge badge-info">{doc.project.name}</span>
+                        ) : (
+                          <span className="muted">Direct Share</span>
+                        )}
+                        <div className="mono muted">{doc.folder || '/'}</div>
+                      </td>
+                      <td>
+                        <span className="badge badge-info">Can Edit</span>
+                      </td>
+                      <td>
+                        <Link className="btn btn-primary btn-sm" to={`/documents/${doc.uuid}`}>
+                          Edit / Replace &amp; Feedback
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1592,5 +1592,12 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.ok(actions.includes('VIEW'));
     assert.ok(actions.includes('DOWNLOAD'));
     assert.ok(actions.includes('ACCESS_DENIED'));
+
+    // Dedicated Viewer History lists authorized revisions only (never leaks unrelated private files)
+    await owner.post('/api/documents').attach('file', Buffer.from('Secret unshared'), 'unshared.txt');
+    const histRes = await viewer.get('/api/documents/viewer-history');
+    assert.equal(histRes.status, 200);
+    assert.equal(histRes.body.history.length, 2);
+    assert.ok(histRes.body.history.every((h) => h.documentUuid === docUuid && h.canDownload === true));
   });
 });

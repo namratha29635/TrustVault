@@ -38,7 +38,8 @@ export function canManageProject(user, project) {
 
 export function canManageDocument(user, doc, project = null) {
   if (!user || !doc) return false;
-  if (doc.ownerId.equals(user._id) || user.role === 'admin') return true;
+  const ownerId = doc.ownerId?._id || doc.ownerId;
+  if ((ownerId && String(ownerId) === String(user._id)) || user.role === 'admin') return true;
   if (project && canManageProject(user, project)) return true;
   const override = doc.permissionOverrides?.find((p) => String(p.userId) === String(user._id));
   return Boolean(override?.share || override?.delete);
@@ -67,13 +68,15 @@ export async function resolveDocumentAccess(user, doc) {
 
   if (!user || !doc) return denied;
 
-  const isOwner = doc.ownerId.equals(user._id);
+  const ownerId = doc.ownerId?._id || doc.ownerId;
+  const isOwner = Boolean(ownerId && user._id && String(ownerId) === String(user._id));
   const isAdmin = user.role === 'admin';
 
   let project = null;
   let projectRole = null;
   if (doc.projectId) {
-    project = await Project.findOne({ _id: doc.projectId, status: 'active' }).lean();
+    const projectId = doc.projectId?._id || doc.projectId;
+    project = await Project.findOne({ _id: projectId, status: 'active' }).lean();
     projectRole = getProjectMemberRole(project, user._id);
   }
 

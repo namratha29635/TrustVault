@@ -294,6 +294,86 @@ router.get('/accessible-projects', requireAuth, async (req, res, next) => {
   }
 });
 
+// Read-only Document Version History across all documents the caller is authorized to view (G1/G3 enforced)
+router.get('/viewer-history', requireAuth, async (req, res, next) => {
+  try {
+    const now = new Date();
+    const projectQuery =
+      req.user.role === 'admin'
+        ? { status: 'active' }
+        : { 'members.userId': req.user._id, status: 'active' };
+
+    const [activeShares, projects] = await Promise.all([
+      DocumentShare.find({
+        sharedWithUserId: req.user._id,
+        revokedAt: null,
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+      })
+        .select('documentId')
+        .lean(),
+      Project.find(projectQuery).select('_id').lean(),
+    ]);
+
+    const docIds = new Set(activeShares.map((s) => String(s.documentId)));
+    const projectIds = projects.map((p) => p._id);
+
+    const docs = await Document.find({
+      $or: [
+        { ownerId: req.user._id },
+        ...(docIds.size > 0 ? [{ _id: { $in: Array.from(docIds) } }] : []),
+        ...(projectIds.length > 0 ? [{ projectId: { $in: projectIds } }] : []),
+      ],
+    })
+      .sort({ updatedAt: -1 })
+      .populate('ownerId', 'name email')
+      .populate('projectId', 'uuid name')
+      .lean();
+
+    const entries = [];
+    for (const d of docs) {
+      const access = await resolveDocumentAccess(req.user, d);
+      if (!access.canView) continue;
+
+      const versions =
+        d.versions && d.versions.length > 0
+          ? d.versions
+          : [
+              {
+                versionNumber: 1,
+                originalName: d.originalName,
+                mimeType: d.mimeType,
+                sizeBytes: d.sizeBytes,
+                uploadedByEmail: d.ownerId?.email || '',
+                note: 'Initial upload',
+                createdAt: d.createdAt,
+              },
+            ];
+
+      for (const v of versions) {
+        entries.push({
+          documentUuid: d.uuid,
+          documentName: d.originalName,
+          currentVersion: d.currentVersion || 1,
+          project: d.projectId ? { uuid: d.projectId.uuid, name: d.projectId.name } : null,
+          ownerEmail: d.ownerId?.email || '',
+          canDownload: access.canDownload,
+          versionNumber: v.versionNumber,
+          originalName: v.originalName,
+          sizeBytes: v.sizeBytes,
+          uploadedByEmail: v.uploadedByEmail || d.ownerId?.email || '',
+          note: v.note || '—',
+          createdAt: v.createdAt || d.createdAt,
+        });
+      }
+    }
+
+    entries.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return res.status(200).json({ history: entries });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get('/:uuid', requireAuth, async (req, res, next) => {
   try {
     const doc = await findDocumentByUuid(req.params.uuid);

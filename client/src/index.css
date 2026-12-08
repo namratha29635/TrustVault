@@ -803,6 +803,17 @@ th {
   color: var(--stage-nav-text);
 }
 
+.public-stage-3d .btn-ghost-light {
+  color: var(--stage-nav-text);
+  border-color: var(--border);
+  background: var(--surface-solid);
+}
+
+.public-stage-3d .btn-ghost-light:hover {
+  background: var(--surface-muted);
+  color: var(--stage-nav-text);
+}
+
 .public-stage-3d .auth-shell .card {
   background: var(--surface);
   backdrop-filter: blur(16px);
