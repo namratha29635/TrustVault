@@ -2,6 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiRequest, formatDateTime } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
+import DeadlinePicker, {
+  isoToLocalDeadline,
+  parseDeadlineToIso,
+} from '../../components/DeadlinePicker.jsx';
 
 function formatWorkStatus(status) {
   if (status === 'in_progress') return 'In Process';
@@ -96,7 +100,7 @@ export default function AdminProjectsPage() {
         body: JSON.stringify({
           name,
           description,
-          deadline: projectDeadline ? new Date(projectDeadline).toISOString() : null,
+          deadline: parseDeadlineToIso(projectDeadline, null),
         }),
       });
       showFlash(`Created project "${res.project.name}".`, 'success');
@@ -120,7 +124,7 @@ export default function AdminProjectsPage() {
         body: JSON.stringify({
           email: memberEmail,
           projectRole: memberRole,
-          deadline: memberDeadline ? new Date(memberDeadline).toISOString() : undefined,
+          deadline: parseDeadlineToIso(memberDeadline, undefined),
           assignmentNote,
         }),
       });
@@ -187,7 +191,7 @@ export default function AdminProjectsPage() {
           projectUuid: approvalForm.projectUuid,
           createProjectName: approvalForm.createProjectName,
           projectRole: approvalForm.projectRole,
-          deadline: approvalForm.deadline ? new Date(approvalForm.deadline).toISOString() : null,
+          deadline: parseDeadlineToIso(approvalForm.deadline, null),
           decisionNote: approvalForm.decisionNote,
         }),
       });
@@ -219,7 +223,7 @@ export default function AdminProjectsPage() {
     setEditProjForm({
       name: proj.name || '',
       description: proj.description || '',
-      deadline: proj.deadline ? new Date(proj.deadline).toISOString().slice(0, 16) : '',
+      deadline: isoToLocalDeadline(proj.deadline),
     });
   }
 
@@ -233,7 +237,7 @@ export default function AdminProjectsPage() {
         body: JSON.stringify({
           name: editProjForm.name,
           description: editProjForm.description,
-          deadline: editProjForm.deadline ? new Date(editProjForm.deadline).toISOString() : null,
+          deadline: parseDeadlineToIso(editProjForm.deadline, null),
         }),
       });
       showFlash(`Updated project "${editProjForm.name}".`, 'success');
@@ -350,13 +354,12 @@ export default function AdminProjectsPage() {
             onChange={(e) => setDescription(e.target.value)}
             style={{ flex: '2 1 220px' }}
           />
-          <input
-            type="datetime-local"
-            className="input"
+          <DeadlinePicker
+            compact
             title="Optional project deadline"
             value={projectDeadline}
-            onChange={(e) => setProjectDeadline(e.target.value)}
-            style={{ flex: '1 1 190px' }}
+            onChange={setProjectDeadline}
+            style={{ flex: '1 1 250px' }}
           />
           <button type="submit" className="btn btn-primary">
             + Create Project
@@ -468,13 +471,12 @@ export default function AdminProjectsPage() {
               <option value="viewer">Viewer</option>
               <option value="manager">Manager</option>
             </select>
-            <input
-              type="datetime-local"
-              className="input"
+            <DeadlinePicker
+              compact
               title="Optional member deadline"
               value={memberDeadline}
-              onChange={(e) => setMemberDeadline(e.target.value)}
-              style={{ flex: '1 1 180px' }}
+              onChange={setMemberDeadline}
+              style={{ flex: '1 1 250px' }}
             />
             <input
               type="text"
@@ -617,14 +619,12 @@ export default function AdminProjectsPage() {
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">Deadline (Optional)</label>
-                <input
-                  type="datetime-local"
-                  className="input"
+                <label className="form-label">
+                  Deadline (Optional — picking a date defaults time to 11:59 PM)
+                </label>
+                <DeadlinePicker
                   value={approvalForm.deadline}
-                  onChange={(e) =>
-                    setApprovalForm({ ...approvalForm, deadline: e.target.value })
-                  }
+                  onChange={(val) => setApprovalForm({ ...approvalForm, deadline: val })}
                 />
               </div>
               <div className="form-group">
@@ -695,12 +695,12 @@ export default function AdminProjectsPage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Project Deadline (Optional)</label>
-                <input
-                  type="datetime-local"
-                  className="input"
+                <label className="form-label">
+                  Project Deadline (Optional — picking a date defaults time to 11:59 PM)
+                </label>
+                <DeadlinePicker
                   value={editProjForm.deadline}
-                  onChange={(e) => setEditProjForm({ ...editProjForm, deadline: e.target.value })}
+                  onChange={(val) => setEditProjForm({ ...editProjForm, deadline: val })}
                 />
               </div>
               <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>

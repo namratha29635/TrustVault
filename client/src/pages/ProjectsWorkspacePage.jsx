@@ -3,6 +3,10 @@ import { Link } from 'react-router-dom';
 import { apiRequest, formatBytes, formatDateTime } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import AuditTable from '../components/AuditTable.jsx';
+import DeadlinePicker, {
+  isoToLocalDeadline,
+  parseDeadlineToIso,
+} from '../components/DeadlinePicker.jsx';
 
 function formatWorkStatus(status) {
   if (status === 'in_progress') return 'In Process';
@@ -146,7 +150,7 @@ export default function ProjectsWorkspacePage() {
         body: JSON.stringify({
           email: memberEmail,
           projectRole: memberRole,
-          deadline: memberDeadline ? new Date(memberDeadline).toISOString() : undefined,
+          deadline: parseDeadlineToIso(memberDeadline, undefined),
           assignmentNote: memberNote,
         }),
       });
@@ -180,9 +184,7 @@ export default function ProjectsWorkspacePage() {
     setEditProjectForm({
       name: detail.project.name || '',
       description: detail.project.description || '',
-      deadline: detail.project.deadline
-        ? new Date(detail.project.deadline).toISOString().slice(0, 16)
-        : '',
+      deadline: isoToLocalDeadline(detail.project.deadline),
     });
     setEditingProjectModal(true);
   }
@@ -197,9 +199,7 @@ export default function ProjectsWorkspacePage() {
         body: JSON.stringify({
           name: editProjectForm.name,
           description: editProjectForm.description,
-          deadline: editProjectForm.deadline
-            ? new Date(editProjectForm.deadline).toISOString()
-            : null,
+          deadline: parseDeadlineToIso(editProjectForm.deadline, null),
         }),
       });
       setNotice(`Updated project "${editProjectForm.name}".`);
@@ -266,7 +266,7 @@ export default function ProjectsWorkspacePage() {
         body: JSON.stringify({
           name: newProjectName,
           description: newProjectDesc,
-          deadline: newProjectDeadline ? new Date(newProjectDeadline).toISOString() : null,
+          deadline: parseDeadlineToIso(newProjectDeadline, null),
         }),
       });
       const msg = `Created project "${res.project.name}".`;
@@ -417,13 +417,12 @@ export default function ProjectsWorkspacePage() {
               onChange={(e) => setNewProjectDesc(e.target.value)}
               style={{ flex: '2 1 220px' }}
             />
-            <input
-              type="datetime-local"
-              className="input"
+            <DeadlinePicker
+              compact
               title="Optional deadline"
               value={newProjectDeadline}
-              onChange={(e) => setNewProjectDeadline(e.target.value)}
-              style={{ flex: '1 1 190px' }}
+              onChange={setNewProjectDeadline}
+              style={{ flex: '1 1 250px' }}
             />
             <button type="submit" className="btn btn-primary" disabled={creatingProject}>
               {creatingProject ? 'Creating…' : 'Create Project'}
@@ -771,13 +770,12 @@ export default function ProjectsWorkspacePage() {
                   <option value="editor">Editor</option>
                   {user?.role === 'admin' && <option value="manager">Manager</option>}
                 </select>
-                <input
-                  type="datetime-local"
-                  className="input"
+                <DeadlinePicker
+                  compact
                   title="Optional deadline for this member"
                   value={memberDeadline}
-                  onChange={(e) => setMemberDeadline(e.target.value)}
-                  style={{ flex: '1 1 180px' }}
+                  onChange={setMemberDeadline}
+                  style={{ flex: '1 1 250px' }}
                 />
                 <input
                   type="text"
@@ -910,14 +908,12 @@ export default function ProjectsWorkspacePage() {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Project Deadline (Optional)</label>
-                <input
-                  type="datetime-local"
-                  className="input"
+                <label className="form-label">
+                  Project Deadline (Optional — picking a date defaults time to 11:59 PM)
+                </label>
+                <DeadlinePicker
                   value={editProjectForm.deadline}
-                  onChange={(e) =>
-                    setEditProjectForm({ ...editProjectForm, deadline: e.target.value })
-                  }
+                  onChange={(val) => setEditProjectForm({ ...editProjectForm, deadline: val })}
                 />
               </div>
               <div className="row-actions" style={{ justifyContent: 'flex-end', marginTop: 16 }}>

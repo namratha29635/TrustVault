@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiRequest, formatDateTime } from '../../api/client.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import CreateUserModal from './CreateUserModal.jsx';
+import DeadlinePicker, { parseDeadlineToIso } from '../../components/DeadlinePicker.jsx';
 
 function formatWorkStatus(status) {
   if (status === 'in_progress') return 'In Process';
@@ -182,9 +183,7 @@ export default function AdminUsersPage() {
     setError('');
     try {
       let targetProjectUuid = assignForm.projectUuid;
-      const deadlineIso = assignForm.deadline
-        ? new Date(assignForm.deadline).toISOString()
-        : null;
+      const deadlineIso = parseDeadlineToIso(assignForm.deadline, null);
 
       if (targetProjectUuid === '__new__') {
         const created = await apiRequest('/api/projects', {
@@ -657,6 +656,7 @@ export default function AdminUsersPage() {
               Account: <strong>{assignTarget.email}</strong> ({assignTarget.role}). Assign them to a
               project with an explicit project permission, optional deadline, and instructions.
             </p>
+            {error && <div className="alert alert-error">{error}</div>}
             <form onSubmit={handleAssignProjectSubmit}>
               <div className="form-group">
                 <label className="form-label" htmlFor="ap-project">
@@ -731,14 +731,12 @@ export default function AdminUsersPage() {
               </div>
               <div className="form-group">
                 <label className="form-label" htmlFor="ap-deadline">
-                  Deadline (Optional)
+                  Deadline (Optional — picking a date defaults time to 11:59 PM)
                 </label>
-                <input
+                <DeadlinePicker
                   id="ap-deadline"
-                  type="datetime-local"
-                  className="input"
                   value={assignForm.deadline}
-                  onChange={(e) => setAssignForm({ ...assignForm, deadline: e.target.value })}
+                  onChange={(val) => setAssignForm({ ...assignForm, deadline: val })}
                 />
               </div>
               <div className="form-group">
