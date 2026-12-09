@@ -1,5 +1,7 @@
 import nodemailer from 'nodemailer';
 import { Notification } from '../models/Notification.js';
+import { User } from '../models/User.js';
+import { Project } from '../models/Project.js';
 
 // Map<userIdString, Set<ExpressResponse>> for real-time per-user SSE push
 const sseClients = new Map();
@@ -135,4 +137,68 @@ export async function notifyUser({
   });
 
   return doc;
+}
+
+export async function notifyProjectStakeholders({
+  actor,
+  project = null,
+  projectId = null,
+  extraUserIds = [],
+  type = 'DOCUMENT_PROGRESS',
+  title,
+  message,
+  documentUuid = null,
+}) {
+  let resolvedProject = project;
+  if (!resolvedProject && projectId) {
+    resolvedProject = await Project.findById(projectId)
+      .select('uuid name createdBy members')
+      .lean();
+  }
+
+  const managerIds = (resolvedProject?.members || [])
+    .filter((m) => m.projectRole === 'manager')
+    .map((m) => m.userId);
+
+  const orClauses = [{ _id: { $in: [...managerIds, ...extraUserIds].filter(Boolean) } }];
+  if (resolvedProject) {
+    orClauses.push({ role: 'admin' });
+    if (resolvedProject.createdBy) {
+      orClauses.push({ _id: resolvedProject.createdBy });
+    }
+  } else if (extraUserIds.length === 0) {
+    return [];
+  }
+
+  const recipients = await User.find({
+    status: 'active',
+    $or: orClauses,
+  })
+    .select('_id email')
+    .lean();
+
+  const seen = new Set();
+  const actorIdStr = actor?._id ? String(actor._id) : '';
+  const created = [];
+
+  for (const r of recipients) {
+    const rid = String(r._id);
+    if (seen.has(rid) || (actorIdStr && rid === actorIdStr)) continue;
+    seen.add(rid);
+    const notif = await notifyUser({
+      userId: r._id,
+      email: r.email,
+      type,
+      title: String(title || 'Project Update').slice(0, 140),
+      message: String(message || '').slice(0, 500),
+      documentUuid,
+      projectUuid: resolvedProject?.uuid || null,
+      senderId: actor?._id || null,
+      senderEmail: actor?.email || null,
+      senderName: actor?.name || null,
+    });
+    created.push(notif);
+  }
+
+  return created;
 }

@@ -14,7 +14,9 @@ function typeLabel(type) {
     case 'PROJECT_ASSIGNED':
       return 'Project Assigned';
     case 'PROJECT_STATUS_UPDATED':
-      return 'Project Status';
+      return 'Role Progress';
+    case 'DOCUMENT_PROGRESS':
+      return 'Document Progress';
     case 'PERSONAL_MESSAGE':
       return 'Personal Message';
     case 'DOCUMENT_COMMENT':
@@ -147,7 +149,12 @@ export default function NotificationsPage() {
       ? sentItems
       : items.filter((n) => {
           if (filter === 'projects') {
-            return n.type === 'PROJECT_ASSIGNED' || n.type === 'PROJECT_STATUS_UPDATED';
+            return (
+              n.type === 'PROJECT_ASSIGNED' ||
+              n.type === 'PROJECT_STATUS_UPDATED' ||
+              n.type === 'DOCUMENT_PROGRESS' ||
+              n.type === 'DOCUMENT_COMMENT'
+            );
           }
           if (filter === 'messages') {
             return n.type === 'PERSONAL_MESSAGE';
@@ -274,7 +281,7 @@ export default function NotificationsPage() {
         <div className="row-actions" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
           {[
             { id: 'all', label: `All (${items.length})` },
-            { id: 'projects', label: 'Projects & Status' },
+            { id: 'projects', label: 'Projects & Progress' },
             { id: 'messages', label: 'Personal Messages' },
             { id: 'shares', label: 'Shares & Requests' },
             { id: 'sent', label: `Sent by Me (${sentItems.length})` },

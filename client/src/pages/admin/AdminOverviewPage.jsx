@@ -5,9 +5,11 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import CreateUserModal from './CreateUserModal.jsx';
 
 export default function AdminOverviewPage() {
-  const { user, showFlash } = useAuth();
+  const { user, showFlash, refreshUnreadCount } = useAuth();
   const [overview, setOverview] = useState(null);
   const [projects, setProjects] = useState([]);
+  const [recentNotifs, setRecentNotifs] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -17,16 +19,37 @@ export default function AdminOverviewPage() {
     setLoading(true);
     setError('');
     try {
-      const [ov, proj] = await Promise.all([
+      const [ov, proj, notifRes] = await Promise.all([
         apiRequest('/api/admin/overview'),
         apiRequest('/api/projects'),
+        apiRequest('/api/notifications').catch(() => ({ notifications: [], unreadCount: 0 })),
       ]);
       setOverview(ov);
       setProjects(proj.projects || []);
+      const progressTypes = new Set([
+        'PROJECT_STATUS_UPDATED',
+        'DOCUMENT_PROGRESS',
+        'DOCUMENT_COMMENT',
+        'ACCESS_REQUEST',
+      ]);
+      setRecentNotifs(
+        (notifRes.notifications || []).filter((n) => progressTypes.has(n.type)).slice(0, 6)
+      );
+      setUnreadCount(notifRes.unreadCount || 0);
+      await refreshUnreadCount?.();
     } catch (err) {
       setError(err.message || 'Unable to load Admin Dashboard.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleMarkNotificationRead(id) {
+    try {
+      await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' });
+      await loadAll();
+    } catch (err) {
+      setError(err.message || 'Could not update notification.');
     }
   }
 
@@ -128,6 +151,60 @@ export default function AdminOverviewPage() {
 
       {overview && (
         <>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">
+                  Incoming Role Progress &amp; Notifications{' '}
+                  {unreadCount > 0 && <span className="badge badge-warn">{unreadCount} unread</span>}
+                </h2>
+                <div className="muted">
+                  Status updates, document uploads/edits, and feedback sent by Managers, Editors,
+                  Viewers, and Users.
+                </div>
+              </div>
+              <Link className="btn btn-primary btn-sm" to="/notifications">
+                Open Notifications
+              </Link>
+            </div>
+            {recentNotifs.length === 0 ? (
+              <p className="muted">No role progress notifications yet.</p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {recentNotifs.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`card ${!n.read ? 'notif-unread' : ''}`}
+                    style={{ marginBottom: 0, padding: '12px 14px' }}
+                  >
+                    <div className="card-header" style={{ marginBottom: 4 }}>
+                      <div className="row-actions">
+                        <span className="badge badge-info">{n.type}</span>
+                        <strong>{n.title}</strong>
+                        {!n.read && <span className="badge badge-warn">New</span>}
+                      </div>
+                      <div className="row-actions">
+                        <span className="muted" style={{ fontSize: '0.8rem' }}>
+                          {formatDateTime(n.createdAt)}
+                        </span>
+                        {!n.read && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleMarkNotificationRead(n.id)}
+                          >
+                            Mark Read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '0.9rem' }}>{n.message}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="card">
             <div className="card-header">
               <h2 className="card-title">Recent Security Events</h2>

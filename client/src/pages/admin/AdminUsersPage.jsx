@@ -35,6 +35,7 @@ export default function AdminUsersPage() {
   const [detailData, setDetailData] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
   const [assignTarget, setAssignTarget] = useState(null);
+  const [assignSubmitting, setAssignSubmitting] = useState(false);
   const [assignForm, setAssignForm] = useState({
     projectUuid: '',
     newProjectName: '',
@@ -179,8 +180,9 @@ export default function AdminUsersPage() {
 
   async function handleAssignProjectSubmit(e) {
     e.preventDefault();
-    if (!assignTarget) return;
+    if (!assignTarget || assignSubmitting) return;
     setError('');
+    setAssignSubmitting(true);
     try {
       let targetProjectUuid = assignForm.projectUuid;
       const deadlineIso = parseDeadlineToIso(assignForm.deadline, null);
@@ -211,6 +213,8 @@ export default function AdminUsersPage() {
       await loadUsers(page);
     } catch (err) {
       setError(err.message || 'Could not assign project.');
+    } finally {
+      setAssignSubmitting(false);
     }
   }
 
@@ -350,18 +354,23 @@ export default function AdminUsersPage() {
                         {(u.assignedProjects || []).length === 0 ? (
                           <span className="muted">None</span>
                         ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                             {u.assignedProjects.map((p) => (
-                              <div key={p.uuid} style={{ fontSize: '0.84rem' }}>
-                                <strong>{p.name}</strong> ({p.projectRole}){' '}
+                              <div
+                                key={p.uuid}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  fontSize: '0.84rem',
+                                }}
+                                title={`${p.projectRole}${p.deadline ? ` · Due ${formatDateTime(p.deadline)}` : ''}${p.statusNote ? ` · Note: ${p.statusNote}` : ''}`}
+                              >
+                                <strong>{p.name}</strong>
                                 <span className={`badge ${workStatusBadgeClass(p.workStatus)}`}>
                                   {formatWorkStatus(p.workStatus)}
                                 </span>
-                                {p.deadline && (
-                                  <span className="muted" style={{ marginLeft: 4 }}>
-                                    · Due {formatDateTime(p.deadline)}
-                                  </span>
-                                )}
                               </div>
                             ))}
                           </div>
@@ -761,8 +770,8 @@ export default function AdminUsersPage() {
                 >
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Assign & Notify User
+                <button type="submit" className="btn btn-primary" disabled={assignSubmitting}>
+                  {assignSubmitting ? 'Assigning…' : 'Assign & Notify User'}
                 </button>
               </div>
             </form>

@@ -1195,6 +1195,20 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     );
     assert.equal(statusNotifs.length, 2);
     assert.match(statusNotifs[0].title, /Submitted/);
+    assert.match(statusNotifs[0].message, /role: editor/i);
+
+    // Project document upload by Editor also sends DOCUMENT_PROGRESS notification to Admin
+    const projDocRes = await stdAgent
+      .post('/api/documents')
+      .field('projectUuid', projectUuid)
+      .attach('file', Buffer.from('Project deliverable draft'), 'deliverable.txt');
+    assert.equal(projDocRes.status, 201);
+    const adminNotifsAfterUpload = await adminAgent.get('/api/notifications');
+    assert.ok(
+      adminNotifsAfterUpload.body.notifications.some(
+        (n) => n.type === 'DOCUMENT_PROGRESS' && n.projectUuid === projectUuid
+      )
+    );
 
     // Any owner/admin can share a doc with a personal message, and Viewer receives personal message
     const docUp = await stdAgent
@@ -1566,6 +1580,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
 
     const ownerNotifs = await owner.get('/api/notifications');
     assert.ok(ownerNotifs.body.notifications.some((n) => n.type === 'DOCUMENT_COMMENT'));
+    assert.ok(ownerNotifs.body.notifications.some((n) => n.type === 'DOCUMENT_PROGRESS'));
 
     // Viewer views document + version history (v1 & v2), blocked from inline edit & download (403)
     const viewerMeta = await viewer.get(`/api/documents/${docUuid}`);

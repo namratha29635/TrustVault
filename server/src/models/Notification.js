@@ -19,6 +19,7 @@ const notificationSchema = new mongoose.Schema(
         'ROLE_CHANGED',
         'PROJECT_ASSIGNED',
         'PROJECT_STATUS_UPDATED',
+        'DOCUMENT_PROGRESS',
         'PERSONAL_MESSAGE',
         'DOCUMENT_COMMENT',
       ],

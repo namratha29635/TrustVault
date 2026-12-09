@@ -39,6 +39,7 @@ function getNavSectionsForRole(role) {
         label: 'Admin Module',
         links: [
           { to: '/admin', label: 'Overview', end: true },
+          { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/admin/users', label: 'Users' },
           { to: '/admin/projects', label: 'Projects' },
           { to: '/admin/documents', label: 'Documents' },
@@ -50,9 +51,8 @@ function getNavSectionsForRole(role) {
         ],
       },
       {
-        label: 'Personal & Messaging',
+        label: 'Personal Vault',
         links: [
-          { to: '/notifications', label: 'Notifications', showUnread: true },
           { to: '/', label: 'My Personal Vault', end: true },
           { to: '/profile', label: 'Profile & Security' },
         ],

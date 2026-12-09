@@ -13,7 +13,7 @@ import {
 } from '../services/authzService.js';
 import { recordAudit } from '../services/auditService.js';
 import { recordAccessViolationSecurityEvent } from '../services/securityEventService.js';
-import { notifyUser } from '../services/notificationService.js';
+import { notifyUser, notifyProjectStakeholders } from '../services/notificationService.js';
 
 const router = express.Router();
 const VALID_WORK_STATUSES = new Set(['not_started', 'in_progress', 'submitted']);
@@ -588,39 +588,16 @@ router.patch('/:uuid/my-status', requireAuth, async (req, res, next) => {
     });
 
     // Notify all active Admins + Project Managers assigned to this project (saved in Notification History)
-    const managerIds = project.members
-      .filter((m) => m.projectRole === 'manager')
-      .map((m) => m.userId);
-    const recipients = await User.find({
-      status: 'active',
-      $or: [
-        { role: 'admin' },
-        { _id: { $in: managerIds } },
-        ...(project.createdBy ? [{ _id: project.createdBy }] : []),
-      ],
-    })
-      .select('_id email')
-      .lean();
-
-    const seen = new Set();
-    for (const r of recipients) {
-      const rid = String(r._id);
-      if (seen.has(rid) || rid === String(req.user._id)) continue;
-      seen.add(rid);
-      await notifyUser({
-        userId: r._id,
-        email: r.email,
-        type: 'PROJECT_STATUS_UPDATED',
-        title: `Project "${project.name}": ${label}`.slice(0, 140),
-        message: `${req.user.name} (${req.user.email}) updated project "${project.name}" status to ${label}.${
-          statusNote ? ` Note: "${statusNote}"` : ''
-        }`.slice(0, 500),
-        projectUuid: project.uuid,
-        senderId: req.user._id,
-        senderEmail: req.user.email,
-        senderName: req.user.name,
-      });
-    }
+    const actorRole = membership?.projectRole || req.user.role || 'member';
+    await notifyProjectStakeholders({
+      actor: req.user,
+      project,
+      type: 'PROJECT_STATUS_UPDATED',
+      title: `Project "${project.name}": ${label}`,
+      message: `${req.user.name} (${req.user.email}, role: ${actorRole}) updated project "${project.name}" status to ${label}.${
+        statusNote ? ` Note: "${statusNote}"` : ''
+      }`,
+    });
 
     return res.status(200).json({
       workStatus,

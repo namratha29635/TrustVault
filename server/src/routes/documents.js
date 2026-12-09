@@ -19,7 +19,7 @@ import {
 } from '../services/storageService.js';
 import { recordAudit } from '../services/auditService.js';
 import { recordAccessViolationSecurityEvent } from '../services/securityEventService.js';
-import { notifyUser } from '../services/notificationService.js';
+import { notifyProjectStakeholders } from '../services/notificationService.js';
 import { User } from '../models/User.js';
 import { getEnv } from '../config/env.js';
 
@@ -144,6 +144,17 @@ router.post('/', requireAuth, async (req, res, next) => {
         projectUuid: project?.uuid || null,
         ipAddress: getClientIp(req),
       });
+
+      if (project) {
+        await notifyProjectStakeholders({
+          actor: req.user,
+          project,
+          type: 'DOCUMENT_PROGRESS',
+          documentUuid: doc.uuid,
+          title: `Document Uploaded in "${project.name}"`,
+          message: `${req.user.name} (${req.user.email}, role: ${req.user.role}) uploaded "${doc.originalName}" to project "${project.name}".`,
+        });
+      }
 
       return res.status(201).json({
         document: {
@@ -850,6 +861,16 @@ router.put('/:uuid/content', requireAuth, async (req, res, next) => {
       ipAddress: getClientIp(req),
     });
 
+    await notifyProjectStakeholders({
+      actor: req.user,
+      projectId: doc.projectId || null,
+      extraUserIds: [doc.ownerId],
+      type: 'DOCUMENT_PROGRESS',
+      documentUuid: doc.uuid,
+      title: `Document Edited: "${doc.originalName}" (v${nextVersion})`,
+      message: `${req.user.name} (${req.user.email}, role: ${req.user.role}) edited "${doc.originalName}" inline as v${nextVersion}${note ? `: "${note}"` : '.'}`,
+    });
+
     return res.status(200).json({
       currentVersion: doc.currentVersion,
       sizeBytes: doc.sizeBytes,
@@ -957,6 +978,16 @@ router.post('/:uuid/versions', requireAuth, async (req, res, next) => {
           ipAddress: getClientIp(req),
         });
 
+        await notifyProjectStakeholders({
+          actor: req.user,
+          projectId: doc.projectId || null,
+          extraUserIds: [doc.ownerId],
+          type: 'DOCUMENT_PROGRESS',
+          documentUuid: doc.uuid,
+          title: `Document Updated: "${doc.originalName}" (v${nextVersion})`,
+          message: `${req.user.name} (${req.user.email}, role: ${req.user.role}) uploaded v${nextVersion} of "${doc.originalName}"${note ? ` (${note})` : '.'}`,
+        });
+
         return res.status(201).json({
           currentVersion: doc.currentVersion,
           originalName: doc.originalName,
@@ -1006,22 +1037,15 @@ router.post('/:uuid/comments', requireAuth, async (req, res, next) => {
       ipAddress: getClientIp(req),
     });
 
-    if (!doc.ownerId.equals(req.user._id)) {
-      const owner = await User.findById(doc.ownerId).select('email status').lean();
-      if (owner && (owner.status || 'active') === 'active') {
-        await notifyUser({
-          userId: doc.ownerId,
-          email: owner.email,
-          type: 'DOCUMENT_COMMENT',
-          title: `New feedback on "${doc.originalName}"`.slice(0, 140),
-          message: `${req.user.name} (${req.user.email}) commented: "${text}"`.slice(0, 500),
-          documentUuid: doc.uuid,
-          senderId: req.user._id,
-          senderEmail: req.user.email,
-          senderName: req.user.name,
-        });
-      }
-    }
+    await notifyProjectStakeholders({
+      actor: req.user,
+      projectId: doc.projectId || null,
+      extraUserIds: [doc.ownerId],
+      type: 'DOCUMENT_COMMENT',
+      documentUuid: doc.uuid,
+      title: `New feedback on "${doc.originalName}"`,
+      message: `${req.user.name} (${req.user.email}, role: ${req.user.role}) commented: "${text}"`,
+    });
 
     return res.status(201).json({ comments: doc.comments.slice().reverse() });
   } catch (err) {
