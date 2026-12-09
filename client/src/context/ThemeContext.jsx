@@ -11,7 +11,7 @@ export function ThemeProvider({ children }) {
     } catch {
       // Ignore storage access errors
     }
-    return 'dark';
+    return 'light';
   });
 
   useEffect(() => {
