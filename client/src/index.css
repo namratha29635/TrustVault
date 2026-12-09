@@ -528,6 +528,16 @@ a:hover {
   filter: brightness(1.06);
 }
 
+.btn-success {
+  background: var(--success-bg);
+  border-color: rgba(22, 163, 74, 0.45);
+  color: var(--success);
+}
+
+.btn-success:hover:not(:disabled) {
+  filter: brightness(1.04);
+}
+
 .btn-sm {
   padding: 5px 10px;
   font-size: 0.82rem;

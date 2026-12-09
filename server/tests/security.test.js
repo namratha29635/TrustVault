@@ -1198,6 +1198,8 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
     assert.match(statusNotifs[0].message, /role: editor/i);
 
     // Project document upload by Editor also sends DOCUMENT_PROGRESS notification to Admin
+    // (including Admins whose legacy DB document lacks an explicit status field)
+    await User.updateOne({ _id: adminUser._id }, { $unset: { status: 1 } });
     const projDocRes = await stdAgent
       .post('/api/documents')
       .field('projectUuid', projectUuid)
@@ -1209,6 +1211,7 @@ describe('TrustVault Security & Guarantee Suite (G1-G5)', () => {
         (n) => n.type === 'DOCUMENT_PROGRESS' && n.projectUuid === projectUuid
       )
     );
+    await User.updateOne({ _id: adminUser._id }, { $set: { status: 'active' } });
 
     // Any owner/admin can share a doc with a personal message, and Viewer receives personal message
     const docUp = await stdAgent

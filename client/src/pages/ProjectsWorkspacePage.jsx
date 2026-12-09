@@ -39,6 +39,7 @@ export default function ProjectsWorkspacePage() {
   const [myWorkStatus, setMyWorkStatus] = useState('not_started');
   const [myStatusNote, setMyStatusNote] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [statusJustUpdated, setStatusJustUpdated] = useState(false);
 
   const [editingProjectModal, setEditingProjectModal] = useState(false);
   const [editProjectForm, setEditProjectForm] = useState({ name: '', description: '', deadline: '' });
@@ -122,6 +123,7 @@ export default function ProjectsWorkspacePage() {
         body: JSON.stringify({ workStatus: myWorkStatus, statusNote: myStatusNote }),
       });
       const msg = `Project status updated to "${res.label}" and sent to Admin / Manager notification history.`;
+      setStatusJustUpdated(true);
       setNotice(msg);
       showFlash?.(msg, 'success');
       await Promise.all([loadProjects(), loadSelectedProject(selectedUuid)]);
@@ -137,6 +139,7 @@ export default function ProjectsWorkspacePage() {
   }, []);
 
   useEffect(() => {
+    setStatusJustUpdated(false);
     loadSelectedProject(selectedUuid);
   }, [selectedUuid]);
 
@@ -609,35 +612,62 @@ export default function ProjectsWorkspacePage() {
               </div>
             </div>
 
-            {detail.project.myProjectRole && (
-              <form
-                onSubmit={handleUpdateWorkStatus}
-                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
-              >
-                <select
-                  className="select"
-                  value={myWorkStatus}
-                  onChange={(e) => setMyWorkStatus(e.target.value)}
-                  style={{ flex: '1 1 170px' }}
+            {detail.project.myProjectRole && (() => {
+              const savedWorkStatus = detail.project.myWorkStatus || 'not_started';
+              const savedStatusNote = (detail.project.myStatusNote || '').trim();
+              const isStatusSynced =
+                myWorkStatus === savedWorkStatus &&
+                myStatusNote.trim() === savedStatusNote &&
+                (savedWorkStatus !== 'not_started' || savedStatusNote.length > 0 || statusJustUpdated);
+              return (
+                <form
+                  onSubmit={handleUpdateWorkStatus}
+                  style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
                 >
-                  <option value="not_started">Not Started</option>
-                  <option value="in_progress">In Process</option>
-                  <option value="submitted">Submitted</option>
-                </select>
-                <input
-                  type="text"
-                  className="input"
-                  maxLength={500}
-                  placeholder="Progress or submission note for Admin / Editor / Manager…"
-                  value={myStatusNote}
-                  onChange={(e) => setMyStatusNote(e.target.value)}
-                  style={{ flex: '3 1 260px' }}
-                />
-                <button type="submit" className="btn btn-primary" disabled={updatingStatus}>
-                  {updatingStatus ? 'Sending…' : 'Update Status & Notify Admin'}
-                </button>
-              </form>
-            )}
+                  <select
+                    className="select"
+                    value={myWorkStatus}
+                    onChange={(e) => {
+                      setMyWorkStatus(e.target.value);
+                      setStatusJustUpdated(false);
+                    }}
+                    style={{ flex: '1 1 170px' }}
+                  >
+                    <option value="not_started">Not Started</option>
+                    <option value="in_progress">In Process</option>
+                    <option value="submitted">Submitted</option>
+                  </select>
+                  <input
+                    type="text"
+                    className="input"
+                    maxLength={500}
+                    placeholder="Progress or submission note for Admin / Editor / Manager…"
+                    value={myStatusNote}
+                    onChange={(e) => {
+                      setMyStatusNote(e.target.value);
+                      setStatusJustUpdated(false);
+                    }}
+                    style={{ flex: '3 1 260px' }}
+                  />
+                  <button
+                    type="submit"
+                    className={`btn ${isStatusSynced ? 'btn-success' : 'btn-primary'}`}
+                    disabled={updatingStatus || isStatusSynced}
+                    title={
+                      isStatusSynced
+                        ? 'Your current status is saved. Change status or note to send another update.'
+                        : 'Save progress and notify Admin & Project Manager'
+                    }
+                  >
+                    {updatingStatus
+                      ? 'Updating…'
+                      : isStatusSynced
+                        ? 'Updated ✓'
+                        : 'Update Status & Notify Admin'}
+                  </button>
+                </form>
+              );
+            })()}
           </div>
 
           <div className="card">

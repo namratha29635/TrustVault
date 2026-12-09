@@ -171,7 +171,7 @@ export async function notifyProjectStakeholders({
   }
 
   const recipients = await User.find({
-    status: 'active',
+    status: { $nin: ['suspended', 'deactivated'] },
     $or: orClauses,
   })
     .select('_id email')

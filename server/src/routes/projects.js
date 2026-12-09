@@ -241,7 +241,10 @@ router.post('/request-assignment', requireAuth, async (req, res, next) => {
       ipAddress: getClientIp(req),
     });
 
-    const activeAdmins = await User.find({ role: 'admin', status: 'active' })
+    const activeAdmins = await User.find({
+      role: 'admin',
+      status: { $nin: ['suspended', 'deactivated'] },
+    })
       .select('_id email')
       .lean();
     for (const adm of activeAdmins) {
