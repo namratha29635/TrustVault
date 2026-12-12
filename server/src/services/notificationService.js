@@ -62,6 +62,9 @@ function buildTransporter() {
     host,
     port: Number.isNaN(port) ? 587 : port,
     secure,
+    connectionTimeout: 3500,
+    greetingTimeout: 3500,
+    socketTimeout: 5000,
     auth: { user, pass },
   });
 }
@@ -101,7 +104,8 @@ export async function notifyUser({
   senderName = null,
   sendEmail = true,
 }) {
-  const emailStatus = sendEmail
+  const shouldWaitForMail = Boolean(customTransporterForTest) && sendEmail;
+  const emailStatus = shouldWaitForMail
     ? await sendDirectEmail({
         to: email,
         subject: `[TrustVault] ${title}`,
@@ -121,6 +125,18 @@ export async function notifyUser({
     senderName,
     emailStatus,
   });
+
+  if (!shouldWaitForMail && sendEmail && email && isMailConfigured()) {
+    sendDirectEmail({
+      to: email,
+      subject: `[TrustVault] ${title}`,
+      text: `${title}\n\n${message}\n\n— TrustVault Security`,
+    })
+      .then((status) =>
+        Notification.updateOne({ _id: doc._id }, { $set: { emailStatus: status } }).catch(() => {})
+      )
+      .catch(() => {});
+  }
 
   pushSseEvent(userId, {
     id: doc._id,
@@ -179,26 +195,27 @@ export async function notifyProjectStakeholders({
 
   const seen = new Set();
   const actorIdStr = actor?._id ? String(actor._id) : '';
-  const created = [];
+  const tasks = [];
 
   for (const r of recipients) {
     const rid = String(r._id);
     if (seen.has(rid) || (actorIdStr && rid === actorIdStr)) continue;
     seen.add(rid);
-    const notif = await notifyUser({
-      userId: r._id,
-      email: r.email,
-      type,
-      title: String(title || 'Project Update').slice(0, 140),
-      message: String(message || '').slice(0, 500),
-      documentUuid,
-      projectUuid: resolvedProject?.uuid || null,
-      senderId: actor?._id || null,
-      senderEmail: actor?.email || null,
-      senderName: actor?.name || null,
-    });
-    created.push(notif);
+    tasks.push(
+      notifyUser({
+        userId: r._id,
+        email: r.email,
+        type,
+        title: String(title || 'Project Update').slice(0, 140),
+        message: String(message || '').slice(0, 500),
+        documentUuid,
+        projectUuid: resolvedProject?.uuid || null,
+        senderId: actor?._id || null,
+        senderEmail: actor?.email || null,
+        senderName: actor?.name || null,
+      })
+    );
   }
 
-  return created;
+  return Promise.all(tasks);
 }
