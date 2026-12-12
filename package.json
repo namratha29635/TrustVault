@@ -4,7 +4,7 @@
   "private": true,
   "description": "TrustVault - Secure document sharing with server-enforced access control, immediate revocation, and tamper-evident audit trail.",
   "scripts": {
-    "install:all": "npm install --prefix server && npm install --prefix client",
+    "install:all": "npm install --prefix server && npm install --include=dev --prefix client",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
     "build": "npm run build --prefix client",

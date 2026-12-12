@@ -46,13 +46,26 @@ async function migrate() {
         email: adminEmail,
         passwordHash,
         role: 'admin',
+        status: 'active',
       });
       console.log(`Seeded admin account: ${adminEmail}`);
     } else {
+      if (!existing.status) {
+        existing.status = 'active';
+        await existing.save();
+      }
       console.log(`Admin account already exists: ${adminEmail}`);
     }
   } else {
     console.log('ADMIN_* env vars not set; skipping admin seed.');
+  }
+
+  const backfilled = await User.updateMany(
+    { $or: [{ status: { $exists: false } }, { status: null }] },
+    { $set: { status: 'active' } }
+  );
+  if (backfilled.modifiedCount > 0) {
+    console.log(`Backfilled status=active on ${backfilled.modifiedCount} legacy user(s).`);
   }
 
   await disconnectDatabase();
