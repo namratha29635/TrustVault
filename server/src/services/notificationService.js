@@ -69,19 +69,119 @@ function buildTransporter() {
   });
 }
 
+function parseSenderIdentity() {
+  const raw =
+    process.env.EMAIL_FROM?.trim() ||
+    process.env.SMTP_FROM?.trim() ||
+    process.env.SMTP_USER?.trim() ||
+    'no-reply@trustvault.local';
+  const match = /^(.*?)\s*<([^>]+)>$/.exec(raw);
+  if (match) {
+    return {
+      name: match[1].trim().replace(/^["']|["']$/g, '') || 'TrustVault',
+      email: match[2].trim(),
+      formatted: raw,
+    };
+  }
+  return { name: 'TrustVault', email: raw, formatted: `TrustVault <${raw}>` };
+}
+
+function hasHttpsMailProvider() {
+  if (process.env.NODE_ENV === 'test') return false;
+  return Boolean(process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim());
+}
+
 export function isMailConfigured() {
-  return Boolean(buildTransporter());
+  return Boolean(hasHttpsMailProvider() || buildTransporter());
+}
+
+async function sendViaHttpsProvider({ to, subject, text }) {
+  const sender = parseSenderIdentity();
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  if (brevoKey) {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': brevoKey,
+      },
+      body: JSON.stringify({
+        sender: { name: sender.name, email: sender.email },
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Brevo API ${res.status}: ${body.slice(0, 180)}`);
+    }
+    return 'sent';
+  }
+
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (resendKey) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: sender.formatted,
+        to: [to],
+        subject,
+        text,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`Resend API ${res.status}: ${body.slice(0, 180)}`);
+    }
+    return 'sent';
+  }
+
+  return null;
 }
 
 export async function sendDirectEmail({ to, subject, text }) {
-  const transporter = buildTransporter();
-  if (!transporter || !to) {
+  if (!to) {
     return 'skipped';
   }
 
-  const from = process.env.SMTP_FROM?.trim() || process.env.SMTP_USER?.trim() || 'no-reply@trustvault.local';
+  if (customTransporterForTest) {
+    try {
+      const sender = parseSenderIdentity();
+      await customTransporterForTest.sendMail({ from: sender.formatted, to, subject, text });
+      return 'sent';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  if (hasHttpsMailProvider()) {
+    try {
+      const status = await sendViaHttpsProvider({ to, subject, text });
+      if (status) return status;
+    } catch (err) {
+      if (process.env.NODE_ENV !== 'test') {
+        console.warn('[TrustVault Mail] HTTPS delivery failed:', err.message);
+      }
+      return 'failed';
+    }
+  }
+
+  const transporter = buildTransporter();
+  if (!transporter) {
+    return 'skipped';
+  }
+
+  const sender = parseSenderIdentity();
   try {
-    await transporter.sendMail({ from, to, subject, text });
+    await transporter.sendMail({ from: sender.formatted, to, subject, text });
     return 'sent';
   } catch (err) {
     if (process.env.NODE_ENV !== 'test') {
