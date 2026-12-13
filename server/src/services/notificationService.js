@@ -88,7 +88,11 @@ function parseSenderIdentity() {
 
 function hasHttpsMailProvider() {
   if (process.env.NODE_ENV === 'test') return false;
-  return Boolean(process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim());
+  return Boolean(
+    process.env.MAIL_WEBHOOK_URL?.trim() ||
+      process.env.BREVO_API_KEY?.trim() ||
+      process.env.RESEND_API_KEY?.trim()
+  );
 }
 
 export function isMailConfigured() {
@@ -97,6 +101,38 @@ export function isMailConfigured() {
 
 async function sendViaHttpsProvider({ to, subject, text }) {
   const sender = parseSenderIdentity();
+  const webhookUrl = process.env.MAIL_WEBHOOK_URL?.trim();
+  if (webhookUrl) {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        secret: process.env.MAIL_WEBHOOK_SECRET?.trim() || '',
+        to,
+        subject,
+        text,
+        fromName: sender.name,
+      }),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    });
+    const raw = await res.text().catch(() => '');
+    if (!res.ok) {
+      throw new Error(`Mail webhook ${res.status}: ${raw.slice(0, 180)}`);
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.ok === false) {
+        throw new Error(parsed.error || 'Mail webhook rejected request');
+      }
+    } catch (jsonErr) {
+      if (jsonErr instanceof Error && !jsonErr.message.includes('JSON')) {
+        throw jsonErr;
+      }
+    }
+    return 'sent';
+  }
+
   const brevoKey = process.env.BREVO_API_KEY?.trim();
   if (brevoKey) {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
